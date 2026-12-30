@@ -1,0 +1,86 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<title>Sea Slime Van Dash 3D</title>
+<meta name="claude:search" content="A 3D cartoon driving game in the browser: drive a yellow camper van round a small lakeside town doing jobs, picking up a friend, delivering chips and dodging police, sheep and traffic. Third-person chase camera with soft shadows, hills and mountains, with keyboard and on-screen touch controls. Open-world driving game in the style of a cartoon crime-caper racer.">
+<style>
+:root{color-scheme:dark}
+*{box-sizing:border-box;margin:0;padding:0;min-width:0}
+html,body{height:100%;overflow:hidden;background:#87b8e0;font-family:"Trebuchet MS",system-ui,sans-serif;color:#fff;touch-action:none;-webkit-user-select:none;user-select:none}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+canvas{display:block}
+#hud{position:fixed;inset:0;pointer-events:none}
+.tl{position:absolute;top:10px;left:12px;font-weight:700;font-size:18px;text-shadow:0 2px 0 #0008;line-height:1.35}
+.tl .stars{color:#ffd23f;letter-spacing:2px}
+#hr{width:110px;height:8px;background:#0006;border-radius:4px;overflow:hidden;margin:3px 0}#hrfill{height:100%;width:0;background:linear-gradient(90deg,#ffd23f,#e63946)}
+#cards{font-size:15px}
+#menuB{position:absolute;top:48px;right:12px;pointer-events:auto;background:#1b2a3acc;color:#fff;border:2px solid #fff8;border-radius:16px;padding:4px 12px;font:700 18px sans-serif}
+#menu{position:fixed;inset:0;display:none;place-items:center;background:#0008;z-index:20}
+.mbox{background:#fffdf5;color:#2a1a10;border-radius:16px;padding:16px 20px;width:min(480px,92vw);text-align:center}.mbox p{margin:8px 0 6px}.mbox textarea{width:100%;font:13px monospace;border-radius:8px;padding:6px;box-sizing:border-box;word-break:break-all}.mbox .big{margin:6px 4px}
+#radio{position:absolute;top:10px;right:12px;pointer-events:auto;background:#1b2a3acc;color:#fff;border:2px solid #fff8;border-radius:16px;padding:6px 12px;font:700 14px sans-serif}
+.top{position:absolute;top:10px;left:50%;transform:translateX(-50%);text-align:center;background:#0007;padding:8px 16px;border-radius:12px;max-width:70vw}
+.top b{display:block;font-size:17px;color:#ffd23f}
+.top span{font-size:15px}
+#msg{position:absolute;top:34%;left:50%;transform:translate(-50%,-50%);font-size:clamp(26px,6vw,52px);font-weight:900;color:#ffd23f;text-shadow:0 4px 0 #a0410d,0 6px 14px #0008;opacity:0;transition:opacity .25s;white-space:nowrap}
+#climb{position:fixed;inset:0;display:none;pointer-events:auto}
+#talk{position:fixed;left:50%;bottom:110px;z-index:5;transform:translateX(-50%);width:min(620px,92vw);background:#fffdf5;color:#2a1a10;border-radius:16px;padding:14px 18px;box-shadow:0 8px 0 #7a2e0e;display:none;pointer-events:auto}
+#talk b{color:#c0392b;font-size:18px}#talk p{font-size:18px;margin:4px 0 6px}#talk small{opacity:.7}
+#hint{position:fixed;left:50%;bottom:24px;transform:translateX(-50%);background:#0009;padding:8px 16px;border-radius:20px;font-weight:700;opacity:0;transition:opacity .2s;pointer-events:none}
+#fade{position:fixed;inset:0;background:#fff;opacity:0;transition:opacity .5s;pointer-events:none}
+.cpanel{position:absolute;left:50%;bottom:120px;transform:translateX(-50%);width:min(560px,88vw);background:#0009;border-radius:16px;padding:14px 18px;text-align:center}
+.cpanel b{display:block;font-size:24px;color:#ffd23f}.cpanel span{display:block;margin:4px 0}
+#cBar{position:relative;height:34px;background:#ffffff22;border-radius:17px;margin:10px 0;overflow:hidden}
+#cBox{position:absolute;top:0;bottom:0;width:16%;background:#2b7a3d;border:2px solid #9fe0a9;border-radius:10px}
+#cMark{position:absolute;top:2px;transform:translateX(-50%);font-size:24px;color:#ffd23f}
+#start,#scene{position:fixed;inset:0;display:grid;place-items:center;background:radial-gradient(circle at 50% 40%,#ffd23f 0,#f08a24 45%,#7a2e0e 100%);text-align:center;padding:20px}
+#start h1{font-size:clamp(40px,10vw,86px);line-height:.95;color:#fff;text-shadow:0 6px 0 #7a2e0e}
+#start p{font-size:18px;margin-top:12px}
+button.big{margin-top:22px;font:800 22px "Trebuchet MS",sans-serif;padding:14px 34px;border-radius:40px;border:0;background:#2b7a3d;color:#fff;box-shadow:0 6px 0 #154d22;cursor:pointer}
+button.big:focus-visible{outline:3px solid #fff}
+.keys{margin-top:18px;font-size:15px;opacity:.9;line-height:1.7}
+#scene{display:none;background:#0b1a2acc}
+#scene h2{font-size:clamp(28px,6vw,48px);color:#ffd23f}
+#scene p{font-size:20px;margin-top:10px}
+.pad{position:fixed;bottom:18px;display:flex;gap:12px;pointer-events:auto}
+.pad.l{left:14px}.pad.l{flex-wrap:wrap;width:170px}.pad.r{right:14px;flex-wrap:wrap;justify-content:flex-end;width:170px}
+.pad button{width:74px;height:74px;border-radius:50%;border:3px solid #fff;background:#1b2a3acc;color:#fff;font:800 24px sans-serif;box-shadow:0 3px 0 #0008;touch-action:none}
+.pad button[data-k=use]{background:#c0392bdd}.pad button[data-k=hand]{background:#2b7a3ddd}
+.pad button.on{background:#ffd23f88}
+@media (hover:hover) and (pointer:fine){.pad{display:none}}
+@media (pointer:coarse){#talk{bottom:auto;top:90px}.cpanel{bottom:auto;top:90px}}
+</style>
+</head>
+<body>
+<div id="hud">
+  <div class="tl"><div id="cash">£0</div><div class="stars" id="heat"></div><div id="vans"></div><div id="hr"><div id="hrfill"></div></div><div id="cards"></div></div>
+  <button id="radio">📻 AUTO</button><button id="menuB" aria-label="Save menu">⚙</button>
+  <div class="top"><b id="obj">Loading…</b><span id="sub"></span></div>
+  <div id="msg"></div>
+</div>
+<div id="talk"><b id="talkN"></b><p id="talkT"></p><small>E / tap to carry on</small></div>
+<div id="hint"></div>
+<div id="fade"></div>
+<div id="climb"><div class="cpanel"><b>CLIMB!</b><span>Press ▲ / Space when the star is in the box</span><div id="cBar"><div id="cBox"></div><div id="cMark">★</div></div><span id="cTxt"></span></div></div>
+<div class="pad l"><button data-k="left" aria-label="Steer left">◀</button><button data-k="right" aria-label="Steer right">▶</button><button data-k="brake" aria-label="Brake or reverse">▼</button></div>
+<div class="pad r"><button data-k="use" aria-label="Use, get in or out, talk">E</button><button data-k="boost" aria-label="Boost">B</button><button data-k="hand" aria-label="Jump or handbrake">J</button><button data-k="gas" aria-label="Accelerate">▲</button></div>
+<div id="menu"><div class="mbox">
+  <h2>SAVE</h2>
+  <p>Progress saves by itself on this device. To move it to another device (or keep a backup), copy this code:</p>
+  <textarea id="codeOut" readonly rows="2"></textarea><button class="big" id="copyB">Copy code</button>
+  <p>Load a code from another device:</p>
+  <textarea id="codeIn" rows="2" placeholder="SLIME-..."></textarea><button class="big" id="loadB">Load</button>
+  <p id="codeMsg"></p><button class="big" id="menuX" style="background:#555">Close</button>
+</div></div>
+<div id="scene"><div><h2 id="sceneT"></h2><p id="sceneL"></p><button class="big" id="sceneB">Carry on</button></div></div>
+<div id="start"><div>
+  <h1>SEA SLIME<br>VAN DASH</h1>
+  <p>3D edition · for Phil, love Pip</p>
+  <button class="big" id="go">Drive</button> <button class="big" id="fresh" style="display:none;background:#555">Start fresh</button><br><button id="startLoad" style="margin-top:10px;background:none;border:0;color:#fff;text-decoration:underline;font:600 15px sans-serif;cursor:pointer">Load a save code</button>
+  <div class="keys">Arrows / WASD move · E get in/out, talk · Shift boost/sprint · Space handbrake/jump · R radio</div>
+</div></div>
+<script type="importmap">{"imports":{"three":"./three.module.min.js"}}</script>
+<script type="module" src="./game.js"></script>
+</body>
+</html>

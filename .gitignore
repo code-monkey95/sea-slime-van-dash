@@ -1,0 +1,3 @@
+nes/*.o
+nes/labels.txt
+.DS_Store
