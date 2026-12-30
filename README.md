@@ -2,6 +2,8 @@
 
 Two games for Phil ("Sea Slime"): a 3D browser game and an NES game.
 
+**Play the 3D game:** https://code-monkey95.github.io/sea-slime-van-dash/
+
 ## 3D game (`3d/`)
 
 Three.js, plain JavaScript, no build step.
