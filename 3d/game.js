@@ -1542,7 +1542,7 @@ function loadGame() {
     const d = JSON.parse(localStorage.getItem(SAVE_KEY) || 'null'); if (!d) return false;
     Object.assign(G, { cash: d.cash | 0, done: d.done | 0, level: d.level | 0, leg: d.leg | 0, vans: Math.max(0, d.vans ?? 3), best: d.best | 0 });
     (d.doneM || []).forEach(k => doneM.add(k)); (d.cards || []).forEach(c => X.cards.add(c)); (d.stunts || []).forEach(c => X.stunts.add(c));
-    X.radio = (d.radio | 0) % 8; X.paint = d.paint | 0; return true;
+    X.radio = (d.radio | 0) % 9; X.paint = d.paint | 0; return true;
   } catch (e) { return false; }
 }
 function saveData() { return { cash: G.cash, done: G.done, level: G.level, leg: G.leg, vans: G.vans, best: G.best, doneM: [...doneM], cards: [...X.cards], stunts: [...X.stunts], radio: X.radio, paint: X.paint }; }
@@ -1703,41 +1703,78 @@ function carVertical(dt, fwd) {
 }
 
 // ---- van radio
-// game music, or real live UK stations (looked up by name on radio-browser.info, so the stream addresses stay current)
+// game music, or real live UK stations. Each station has known stream addresses to try in order,
+// then a lookup on radio-browser.info as a last resort. BBC streams are HLS (.m3u8): played natively where the
+// browser can, otherwise through hls.js.
+const BBC = id => [`https://as-hls-ww-live.akamaized.net/pool_01505109/live/ww/${id}/${id}.isml/${id}-audio%3d96000.norewind.m3u8`,
+  `https://as-hls-uk-live.akamaized.net/pool_01505109/live/uk/${id}/${id}.isml/${id}-audio%3d96000.norewind.m3u8`, `https://lstn.lv/bbc.m3u8?station=${id}&bitrate=96000`];
+const GLOBAL = (...ids) => ids.map(i => 'https://media-ssl.musicradio.com/' + i);
 const STATIONS = [
-  { name: 'GAME MUSIC' }, { name: 'BBC RADIO 1', q: 'BBC Radio 1' }, { name: 'CAPITAL', q: 'Capital London' }, { name: 'CAPITAL XTRA', q: 'Capital XTRA' },
-  { name: 'KISS', q: 'KISS UK' }, { name: 'HEART', q: 'Heart London' }, { name: 'RADIO X', q: 'Radio X' }, { name: 'RADIO OFF' }
+  { name: 'GAME MUSIC' },
+  { name: 'BBC RADIO 1', urls: BBC('bbc_radio_one'), q: 'BBC Radio 1' },
+  { name: 'CAPITAL', urls: GLOBAL('CapitalMP3', 'Capital'), q: 'Capital London' },
+  { name: 'CAPITAL XTRA', urls: GLOBAL('CapitalXTRANationalMP3', 'CapitalXTRANational'), q: 'Capital XTRA' },
+  { name: 'KISS', urls: ['https://stream-kiss.planetradio.co.uk/kissnational.mp3', 'https://stream-mz.planetradio.co.uk/kissnational.mp3'], q: 'KISS UK' },
+  { name: 'HEART', urls: GLOBAL('HeartUKMP3', 'HeartUK', 'HeartLondonMP3'), q: 'Heart UK' },
+  { name: 'RADIO X', urls: GLOBAL('RadioXUKMP3', 'RadioXUK'), q: 'Radio X' },
+  { name: 'BBC RADIO 2', urls: BBC('bbc_radio_two'), q: 'BBC Radio 2' },
+  { name: 'RADIO OFF' }
 ];
-const liveAudio = new Audio(); liveAudio.preload = 'none'; liveAudio.volume = 0.8;
-const streamCache = {};
-async function findStream(st) {
-  if (streamCache[st.q]) return streamCache[st.q];
+const liveAudio = new Audio(); liveAudio.preload = 'none'; liveAudio.volume = 0.85;
+const goodUrl = {};          // the address that last worked for each station
+let hlsLib = null, hlsInst = null;
+function loadHls() {
+  if (hlsLib) return hlsLib;
+  hlsLib = new Promise(res => { const sc = document.createElement('script'); sc.src = 'https://cdn.jsdelivr.net/npm/hls.js@1/dist/hls.min.js'; sc.onload = () => res(window.Hls); sc.onerror = () => res(null); document.head.appendChild(sc); });
+  return hlsLib;
+}
+async function lookupUrls(q) {
   for (const host of ['de1.api.radio-browser.info', 'nl1.api.radio-browser.info', 'at1.api.radio-browser.info']) {
     try {
-      const r = await fetch(`https://${host}/json/stations/search?name=${encodeURIComponent(st.q)}&countrycode=GB&hidebroken=true&order=clickcount&reverse=true&limit=12`);
-      const list = await r.json();
-      const ok = list.filter(x => /^https:/.test(x.url_resolved || '') && !x.hls && !/\.m3u8|\.pls|\.m3u(\?|$)/i.test(x.url_resolved));
-      const want = st.q.toLowerCase().split(' ')[0];
-      const pick = ok.find(x => x.name.toLowerCase().startsWith(want)) || ok[0];
-      if (pick) return (streamCache[st.q] = pick.url_resolved);
+      const r = await fetch(`https://${host}/json/stations/search?name=${encodeURIComponent(q)}&hidebroken=true&order=clickcount&reverse=true&limit=10`);
+      return (await r.json()).map(x => x.url_resolved).filter(u => /^https:/.test(u || '') && !/\.pls|\.m3u(\?|$)/i.test(u));
     } catch (e) { }
   }
-  return null;
+  return [];
 }
-let radioToken = 0;
+// try one address; resolves true once sound is actually playing
+function tryUrl(url, tok) {
+  return new Promise(async res => {
+    if (hlsInst) { hlsInst.destroy(); hlsInst = null; }
+    let done = false; const fin = ok => { if (done) return; done = true; clearTimeout(to); liveAudio.removeEventListener('playing', onP); liveAudio.removeEventListener('error', onE); res(ok); };
+    const onP = () => fin(true), onE = () => fin(false), to = setTimeout(() => fin(false), 9000);
+    liveAudio.addEventListener('playing', onP); liveAudio.addEventListener('error', onE);
+    const isHls = /\.m3u8/i.test(url);
+    if (isHls && !liveAudio.canPlayType('application/vnd.apple.mpegurl')) {
+      const Hls = await loadHls(); if (!Hls || !Hls.isSupported() || tok !== radioToken) return fin(false);
+      hlsInst = new Hls(); hlsInst.on(Hls.Events.ERROR, (e, d) => { if (d.fatal) fin(false); }); hlsInst.loadSource(url); hlsInst.attachMedia(liveAudio);
+    } else { liveAudio.src = url; }
+    liveAudio.play().catch(err => { if (err?.name === 'NotAllowedError') { say('📻 TAP THE RADIO AGAIN', 1.2); fin(false); } });
+  });
+}
+let radioToken = 0, liveNow = '';
+const radioLog = []; function rlog(t) { radioLog.push(t); if (radioLog.length > 12) radioLog.shift(); }
 async function radioApply() {
   const st = STATIONS[X.radio % STATIONS.length], tok = ++radioToken;
   $('radio').textContent = '📻 ' + st.name;
-  const live = !!st.q && P.mode === 'van' && G.mode !== 'arrive';
+  const live = !!st.urls && P.mode === 'van' && G.mode !== 'arrive';
   if (!live) { liveAudio.pause(); return; }
-  if (liveAudio.dataset.q === st.q && !liveAudio.paused) return;
-  const url = await findStream(st); if (tok !== radioToken) return;
-  if (!url) { say('📻 CAN’T REACH ' + st.name, 1.5); return; }
-  if (liveAudio.dataset.q !== st.q) { liveAudio.src = url; liveAudio.dataset.q = st.q; }
-  liveAudio.play().catch(() => say('📻 TAP THE RADIO AGAIN', 1.2));
+  if (liveNow === st.name && !liveAudio.paused) return;
+  liveAudio.pause(); liveNow = '';
+  say('📻 TUNING IN…', 1);
+  const list = [...new Set([goodUrl[st.name], ...st.urls].filter(Boolean))];
+  for (let pass = 0; pass < 2; pass++) {
+    for (const u of list) {
+      if (tok !== radioToken) return;
+      const ok = await tryUrl(u, tok); rlog(`${ok ? 'OK  ' : 'FAIL'} ${st.name}: ${u.replace(/^https:\/\//, '').slice(0, 60)}${ok ? '' : ' (' + (liveAudio.error ? 'error ' + liveAudio.error.code : 'no sound in 9s') + ')'}`);
+      if (ok) { if (tok !== radioToken) { liveAudio.pause(); return; } goodUrl[st.name] = u; liveNow = st.name; say('📻 ' + st.name, 1.4); return; }
+    }
+    if (pass === 0) { const more = await lookupUrls(st.q); rlog(`lookup ${st.q}: ${more.length} found`); list.length = 0; list.push(...more.filter(u => !st.urls.includes(u)).slice(0, 4)); }
+  }
+  if (tok === radioToken) say('📻 CAN’T REACH ' + st.name, 1.8);
 }
-liveAudio.addEventListener('error', () => { if (liveAudio.dataset.q) { delete streamCache[liveAudio.dataset.q]; liveAudio.dataset.q = ''; say('📻 STATION DROPPED OUT', 1.5); } });
-function radioNext() { X.radio = (X.radio + 1) % STATIONS.length; const st = STATIONS[X.radio]; say('📻 ' + st.name + (st.q && P.mode !== 'van' ? ' (plays in the van)' : ''), 1.4); radioApply(); saveGame(); }
+liveAudio.addEventListener('error', () => { if (liveNow) { const n = liveNow; liveNow = ''; delete goodUrl[n]; say('📻 SIGNAL LOST — RETUNING', 1.5); radioApply(); } });
+function radioNext() { X.radio = (X.radio + 1) % STATIONS.length; const st = STATIONS[X.radio]; say('📻 ' + st.name + (st.urls && P.mode !== 'van' ? ' (plays in the van)' : ''), 1.4); radioApply(); saveGame(); }
 let lastRadioMode = '';
 function radioSong(auto) {
   const st = STATIONS[X.radio % STATIONS.length], key = P.mode + G.mode;
@@ -1772,7 +1809,7 @@ if (hadSave) { $('go').textContent = `Carry on  (£${G.cash}, ${G.done} jobs)`; 
 $('fresh').addEventListener('click', () => { clearSave(); location.reload(); });
 // save menu (⚙): show a save code, or load one
 let menuPaused = false;
-function openMenu() { if ($('menu').style.display === 'grid') return closeMenu(); menuPaused = !G.paused; G.paused = true; $('codeOut').value = makeCode(); $('codeIn').value = ''; $('codeMsg').textContent = ''; $('menu').style.display = 'grid'; }
+function openMenu() { if ($('menu').style.display === 'grid') return closeMenu(); $('rlog').textContent = radioLog.length ? radioLog.join('\n') : 'No stations tried yet.'; menuPaused = !G.paused; G.paused = true; $('codeOut').value = makeCode(); $('codeIn').value = ''; $('codeMsg').textContent = ''; $('menu').style.display = 'grid'; }
 function closeMenu() { $('menu').style.display = 'none'; if (menuPaused) G.paused = false; }
 $('menuB').addEventListener('click', e => { e.stopPropagation(); openMenu(); });
 $('menuX').addEventListener('click', closeMenu);
