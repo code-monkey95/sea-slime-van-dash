@@ -621,8 +621,45 @@ function snowH(x, z) {
   const side = 1 - smooth(50, 72, Math.abs(x - MX));
   return (MTOP * Math.pow(t, 1.25) + 1.4 * Math.sin(x * 0.17) * Math.cos(z * 0.11) * t) * side;
 }
+// ---- Slime Hill bike park terrain (functions used by groundY, so declared up front)
+const DH = { X: -120, Z0: 200, Z1: 420, W: 52, H: 52, hw: 2.8, pts: [], feats: [], len: 1 };
+function hillH(x, z) {
+  const t = clamp((z - DH.Z0) / (DH.Z1 - DH.Z0), 0, 1), side = 1 - smooth(DH.W - 10, DH.W, Math.abs(x - DH.X));
+  return (DH.H * Math.pow(t, 1.15) + 1.6 * Math.sin(x * 0.13 + 1) * Math.cos(z * 0.09) * t) * side;
+}
+function onBikeHill(x, z) { return z > DH.Z0 - 2 && Math.abs(x - DH.X) < DH.W; }
+function dhNear(x, z) {
+  // nearest point on the trail: coarse scan then refine
+  if (!DH.pts.length) return null;
+  let bi = 0, bd = 1e9; for (let i = 0; i < DH.pts.length; i += 6) { const p = DH.pts[i], d = (p.x - x) ** 2 + (p.z - z) ** 2; if (d < bd) { bd = d; bi = i; } }
+  for (let i = Math.max(0, bi - 6); i <= Math.min(DH.pts.length - 1, bi + 6); i++) { const p = DH.pts[i], d = (p.x - x) ** 2 + (p.z - z) ** 2; if (d < bd) { bd = d; bi = i; } }
+  return { i: bi, p: DH.pts[bi], d: Math.sqrt(bd) };
+}
+function dhAt(u) {
+  const P = DH.pts; let i = 1; while (i < P.length - 1 && P[i].u < u) i++;
+  const a = P[i - 1], b = P[i], f = clamp((u - a.u) / ((b.u - a.u) || 1), 0, 1), dx = b.x - a.x, dz = b.z - a.z, l = Math.hypot(dx, dz) || 1;
+  return { x: a.x + dx * f, z: a.z + dz * f, dx: dx / l, dz: dz / l, nx: -dz / l, nz: dx / l };
+}
+function featH(u) {
+  let y = 0;
+  for (const f of DH.feats) {
+    const r = u - f.u;
+    if (f.t === 'table') { if (r > -5 && r < 0) y += 1.9 * (1 - (r / -5) ** 1.6); else if (r >= 0 && r < 3.5) y += 1.9; else if (r >= 3.5 && r < 9) y += 1.9 * (1 - smooth(3.5, 9, r)); }
+    else if (f.t === 'drop') { if (r > -7 && r < 0) y += 1.4 * smooth(-7, -4, r); else if (r >= 0 && r < 0.6) y += 1.4 * (1 - r / 0.6); }
+    else if (f.t === 'rocks') { if (r > -6 && r < 8) y += 0.18 * Math.abs(Math.sin(r * 2.2)); }
+  }
+  return y;
+}
+function bikeGround(x, z) {
+  const h = hillH(x, z), n = dhNear(x, z);
+  if (!n || n.d > DH.hw + 2) return h;
+  const p = n.p, dx = x - p.x, dz = z - p.z, outside = -(dx * p.ax + dz * p.az);
+  let y = p.y + featH(p.u);
+  if (outside > 0) y += 2.2 * p.k * smooth(0.2, DH.hw + 0.5, outside);   // berms on the outside of bends
+  return n.d <= DH.hw ? y : lerp(y, h, smooth(DH.hw, DH.hw + 2, n.d));
+}
 function onMountain(x, z) { return z > MZ0 - 2 && Math.abs(x - MX) < 72; }
-function groundY(x, z) { if (onMountain(x, z)) return Math.max(0, snowH(x, z)); const k = skateH(x, z); return k ?? 0; }
+function groundY(x, z) { if (onMountain(x, z)) return Math.max(0, snowH(x, z)); if (onBikeHill(x, z)) return Math.max(0, bikeGround(x, z)); const k = skateH(x, z); return k ?? 0; }
 {
   const g = new THREE.PlaneGeometry(160, MZ1 - MZ0 + 30, 64, 110); g.rotateX(-Math.PI / 2);
   const p = g.attributes.position, col = [], c = new THREE.Color();
@@ -682,6 +719,81 @@ function groundY(x, z) { if (onMountain(x, z)) return Math.max(0, snowH(x, z)); 
   for (const sd of [-1, 1]) { const p = cyl(0.25, 0.25, 7, '#2b7a3d'); p.position.set(MX + sd * 5.2, 3.5 + snowH(MX, 236), 236); world.add(p); }
   places.liftBase = { x: MX + 32, z: 204.5, label: 'the chairlift' };
   places.top = { x: MX, z: MZ1 - 12 };
+  // ---------------- SLIME HILL bike park: a proper downhill trail on its own hill, west of the ski mountain
+  {
+    // the trail: snakes down the hill, with berms on the bends and features along it
+    const N = 420; DH.pts = [];
+    for (let i = 0; i <= N; i++) {
+      const s = i / N, z = DH.Z1 - 14 - s * (DH.Z1 - DH.Z0 - 26), x = DH.X + 19 * Math.sin(s * Math.PI * 4) + 4 * Math.sin(s * Math.PI * 9 + 1);
+      DH.pts.push({ x, z, s, u: 0, y: hillH(x, z), ax: 0, az: 0, k: 0 });
+    }
+    for (let i = 1; i <= N; i++) DH.pts[i].u = DH.pts[i - 1].u + Math.hypot(DH.pts[i].x - DH.pts[i - 1].x, DH.pts[i].z - DH.pts[i - 1].z);
+    DH.len = DH.pts[N].u;
+    // smooth the trail's base height so it flows, and work out which way each bend turns
+    for (let pass = 0; pass < 6; pass++) for (let i = 1; i < N; i++) DH.pts[i].y = (DH.pts[i - 1].y + DH.pts[i].y * 2 + DH.pts[i + 1].y) / 4;
+    for (let i = 2; i < N - 1; i++) { const a = DH.pts[i - 2], b = DH.pts[i], c = DH.pts[i + 2]; const ax = a.x - 2 * b.x + c.x, az = a.z - 2 * b.z + c.z, l = Math.hypot(ax, az) || 1; b.ax = ax / l; b.az = az / l; b.k = l; }
+    const kMax = Math.max(...DH.pts.map(p => p.k));
+    DH.pts.forEach(p => p.k /= kMax);
+    // features along the trail (u in metres): tabletop jumps, drops, a rock garden
+    const L = DH.len;
+    DH.feats = [
+      ...[0.1, 0.27, 0.44, 0.62, 0.79, 0.92].map(f => ({ t: 'table', u: L * f })),
+      ...[0.19, 0.53, 0.71].map(f => ({ t: 'drop', u: L * f })),
+      { t: 'rocks', u: L * 0.35, n: 18 }
+    ];
+    DH.cps = [0.06, 0.18, 0.3, 0.42, 0.54, 0.66, 0.78, 0.9, 0.995].map(f => { const p = dhAt(L * f); return [p.x, p.z]; });
+    places.dhCps = DH.cps;
+    places.bikePark = { x: DH.X + 6, z: 188, r: 6, label: 'the Slime Hill car park' };
+    places.uplift = { x: DH.X + 16, z: 190, label: 'the uplift truck' };
+
+    // hill mesh: grass with dirt patches, darker up high
+    const g = new THREE.PlaneGeometry(DH.W * 2 + 20, DH.Z1 - DH.Z0 + 30, 70, 110); g.rotateX(-Math.PI / 2);
+    const pp = g.attributes.position, col = [], c = new THREE.Color(), cz = (DH.Z0 + DH.Z1) / 2 + 12;
+    for (let i = 0; i < pp.count; i++) {
+      const x = pp.getX(i) + DH.X, z = pp.getZ(i) + cz, y = bikeGround(x, z), onT = dhNear(x, z);
+      pp.setY(i, y + 0.03);
+      if (onT && onT.d < DH.hw + 0.4) c.set('#8a5a34').lerp(new THREE.Color('#6e4526'), (Math.sin(x * 2.1) * Math.cos(z * 1.7) + 1) / 2 * 0.6);
+      else c.set('#5c9b3e').lerp(new THREE.Color('#3f6f2e'), clamp(y / DH.H, 0, 1) * 0.7 + Math.max(0, Math.sin(x * 0.4 + z * 0.3)) * 0.15);
+      col.push(c.r, c.g, c.b);
+    }
+    g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3)); g.computeVertexNormals();
+    const hm = new THREE.Mesh(g, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.95 })); hm.position.set(DH.X, 0, cz); hm.receiveShadow = true; world.add(hm);
+    // a finer dirt ribbon on top of the trail so berms and lips look crisp
+    const segs = N, across = 6, pos = [], idx = [];
+    for (let i = 0; i <= segs; i++) {
+      const p = DH.pts[i], q = DH.pts[Math.min(N, i + 1)], r0 = DH.pts[Math.max(0, i - 1)], dx = q.x - r0.x, dz = q.z - r0.z, l = Math.hypot(dx, dz) || 1, nx = -dz / l, nz = dx / l;
+      for (let j = 0; j <= across; j++) { const o = (j / across * 2 - 1) * (DH.hw + 0.6), x = p.x + nx * o, z = p.z + nz * o; pos.push(x, bikeGround(x, z) + 0.06, z); }
+    }
+    for (let i = 0; i < segs; i++) for (let j = 0; j < across; j++) { const a = i * (across + 1) + j, b = a + across + 1; idx.push(a, b, a + 1, b, b + 1, a + 1); }
+    const rg = new THREE.BufferGeometry(); rg.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); rg.setIndex(idx); rg.computeVertexNormals();
+    const rib = new THREE.Mesh(rg, mat('#7b4f2c', { roughness: 1, side: THREE.DoubleSide })); rib.receiveShadow = true; world.add(rib);
+    // rocks in the rock garden, tape-style marker posts, trees all over the hill
+    const rk = DH.feats.find(f => f.t === 'rocks');
+    for (let i = 0; i < rk.n; i++) { const p = dhAt(rk.u - 6 + i * 0.75), s = rand(-1, 1) * DH.hw * 0.8; const r = rock(p.x + s * p.nx, p.z + s * p.nz, rand(0.25, 0.45), '#8d8a84'); circles.pop(); r.position.y = bikeGround(r.position.x, r.position.z) - 0.1; }   // ride-over rocks: no collider
+    for (let u = 6; u < DH.len; u += 9) for (const sd of [-1, 1]) { const p = dhAt(u), x = p.x + p.nx * sd * (DH.hw + 1.2), z = p.z + p.nz * sd * (DH.hw + 1.2); const m = cyl(0.06, 0.06, 1, sd > 0 ? '#ff5fa2' : '#ffd23f', 6); m.position.set(x, bikeGround(x, z) + 0.5, z); world.add(m); }
+    const tl = [];
+    for (let i = 0; i < 520 && tl.length < 260; i++) { const x = DH.X + rand(-DH.W + 4, DH.W - 4), z = rand(DH.Z0 + 6, DH.Z1 - 4); const n = dhNear(x, z); if (n && n.d < DH.hw + 3.5) continue; tl.push([x, z, rand(0.9, 1.5)]); circles.push({ x, z, r: 0.8, kind: 'tree' }); }
+    const trunkG = new THREE.CylinderGeometry(0.25, 0.35, 2.2, 8); trunkG.translate(0, 1.1, 0);
+    const pineG = new THREE.ConeGeometry(1.6, 4.4, 8); pineG.translate(0, 4.1, 0);
+    for (const [geo, m] of [[trunkG, mat('#6b4a2f')], [pineG, mat('#2b5e34', { flatShading: true })]]) {
+      const im = new THREE.InstancedMesh(geo, m, tl.length), o = new THREE.Object3D();
+      tl.forEach(([x, z, s], i) => { o.position.set(x, bikeGround(x, z), z); o.scale.setScalar(s); o.rotation.y = rand(0, 6); o.updateMatrix(); im.setMatrixAt(i, o.matrix); });
+      im.castShadow = true; world.add(im);
+    }
+    // start hut + gate at the top, finish arch at the bottom, car park, uplift truck
+    const st = DH.pts[0], sy = bikeGround(st.x, st.z);
+    const sh = new THREE.Group(); sh.add(at(box(6, 3, 4, '#6b4a2f', 0.2), 0, 1.5, 0)); const sr = shadowed(new THREE.Mesh(roofGeo(6, 4, 1.8), mat('#2f3e4c'))); sr.position.y = 3; sh.add(sr); sh.position.set(st.x + 7, sy, st.z + 4); world.add(sh);
+    const gsg = sign('SLIME HILL DH', '#2b7a3d', '#fff', 6); gsg.position.set(st.x, sy + 4, st.z + 1); world.add(gsg);
+    for (const sd of [-1, 1]) { const p = cyl(0.15, 0.15, 4, '#444'); p.position.set(st.x + sd * 3.2, sy + 2, st.z + 1); world.add(p); }
+    const fin = dhAt(DH.len), fy = bikeGround(fin.x, fin.z);
+    const fs = sign('FINISH', '#e63946', '#fff', 7); fs.position.set(fin.x, fy + 5, fin.z); fs.rotation.y = Math.atan2(fin.dx, fin.dz) + Math.PI; world.add(fs);
+    for (const sd of [-1, 1]) { const p = cyl(0.2, 0.2, 5, '#e63946'); p.position.set(fin.x + fin.nx * sd * 3.6, fy + 2.5, fin.z + fin.nz * sd * 3.6); world.add(p); }
+    const cpk = new THREE.Mesh(new THREE.PlaneGeometry(34, 14), mat('#55595f', { roughness: 0.95 })); cpk.rotation.x = -Math.PI / 2; cpk.position.set(DH.X + 4, 0.04, 187); cpk.receiveShadow = true; world.add(cpk);
+    const truck = makeCar('#2b7a3d'); truck.position.set(places.uplift.x + 2.5, 0, places.uplift.z); truck.rotation.y = Math.PI; scene.add(truck);
+    const us = sign('UPLIFT', '#2b7a3d', '#fff', 4); us.position.set(places.uplift.x - 1, 3.2, places.uplift.z - 2.5); world.add(us);
+    const ps = sign('SLIME HILL BIKE PARK', '#6b4a2f', '#fff', 8); ps.position.set(DH.X + 4, 4, 180.5); ps.rotation.y = Math.PI; world.add(ps);
+    for (const sd of [-1, 1]) { const p = cyl(0.15, 0.15, 4, '#444'); p.position.set(DH.X + 4 + sd * 4, 2, 180.6); world.add(p); }
+  }
 }
 
 // ------------------------------------------------------------------ people who give you jobs
@@ -740,10 +852,11 @@ const MISSIONS = {
       { t: 'van', text: 'Get in the van' },
       { t: 'drive', to: 'garage', text: 'Park in the garage bay without touching the sides', time: 50, garage: true }],
     end: ['VAN FIXED', 'Until the next lamppost.'] },
-  bike: { name: 'RIDE THE BIKE TRAIL', giver: 'sue', lines: ['Sue: Trail’s open!', 'Sue: Grab your bike off the van and ride through every flag.'],
+  bike: { name: 'RIDE THE BIKE TRAIL', giver: 'sue', lines: ['Sue: Slime Hill’s running!', 'Sue: Drive up to the bike park, take the uplift and send the downhill. Jumps, drops, berms — the lot.'],
     steps: [
-      { t: 'getbike', text: 'Take the bike off the back of the van (E at the van)' },
-      { t: 'cps', list: 'trailCps', ride: 'bike', text: 'Ride through every flag', time: 60 }],
+      { t: 'drive', to: 'bikePark', text: 'Drive to the Slime Hill bike park (north-west, past the ski mountain)', time: 70 },
+      { t: 'walk', to: 'uplift', text: 'Get out and hop in the uplift truck (E)', use: true, time: 40 },
+      { t: 'cps', list: 'dhCps', ride: 'bike', text: 'Send it down Slime Hill — through every marker flag. Hit the jumps!', time: 85 }],
     end: ['SENT THE DOWNHILL', 'Fell off at the bottom.'] },
   skate: { name: 'BLADES AT THE SKATE PARK', giver: 'kai', lines: ['Kai: Blades on, old man!', 'Kai: Three laps of the bowl. Go!'],
     steps: [{ t: 'cps', list: 'skateCps', ride: 'blades', text: 'Drop in down the ramp and carve 3 laps round inside the bowl — follow the flags. Space / J to jump', time: 75, start() { say('BLADES ON', 2); } }],
@@ -867,7 +980,7 @@ function onUse() {
   if (P.mode !== 'foot') return;
   const g = nearGiver(); if (g) { talk(g); return; }
   if (st?.t === 'climb' && near(places.rock.x, places.rock.z, 7)) { climbStart(); return; }
-  if (st?.t === 'walk' && st.use && near(places[st.to].x, places[st.to].z, 4)) { if (st.to === 'liftBase') toTop(); return; }
+  if (st?.t === 'walk' && st.use && near(places[st.to].x, places[st.to].z, 4)) { if (st.to === 'liftBase') toTop(); else if (st.to === 'uplift') toDhTop(); return; }
   if (near(car.x, car.z, 5)) { if (st?.t === 'getbike') { takeBike(); stepDone('BIKE OFF THE RACK'); } else getIn(); return; }
 }
 function talk(n) {
@@ -895,6 +1008,14 @@ function setRide(kind) {
   if (P.mode === 'van') getOut();
   P.mode = kind; footBike.visible = kind === 'bike'; board.visible = kind === 'board'; blades.forEach(b => b.visible = kind === 'blades');
   if (kind === 'foot') van.userData.rackBike.visible = true;
+}
+function toDhTop() {
+  $('fade').style.opacity = 1; G.paused = true;
+  setTimeout(() => {
+    takeBike(); const a = DH.pts[0], b = DH.pts[6]; P.x = a.x; P.z = a.z; P.y = groundY(a.x, a.z); P.vy = 0; P.h = Math.atan2(b.x - a.x, b.z - a.z); P.v = 2; G.cp = 0; G.airs = 0;
+    stepDone('DROP IN'); G.paused = false; camSnap = true;
+    setTimeout(() => $('fade').style.opacity = 0, 150);
+  }, 600);
 }
 function toTop() {
   $('fade').style.opacity = 1; G.paused = true;
@@ -1001,23 +1122,26 @@ let sxG = 0, szG = 0;
 function moveFoot(dt) {
   const k = P.mode, top = { foot: keys.boost ? 13 : 8, blades: keys.boost ? 15 : 11, bike: keys.boost ? 20 : 15 }[k];
   const turnRate = { foot: 3.2, blades: 2.6, bike: 2.1 }[k];
-  const gy0 = groundY(P.x, P.z), onGround = P.y <= gy0 + 0.05;
+  const gy0 = groundY(P.x, P.z), onGround = P.y <= gy0 + 0.08;
   const steer = (keys.left ? 1 : 0) - (keys.right ? 1 : 0);
   P.h += steer * turnRate * dt * (k === 'foot' ? 1 : clamp(Math.abs(P.v) / 4, 0.4, 1));
   const want = keys.gas ? top : keys.brake ? (k === 'foot' ? -3 : 0) : 0;
-  if (k === 'blades') {
+  const rolling = k === 'blades' || (k === 'bike' && onBikeHill(P.x, P.z));
+  if (rolling) {
     // rolling: gravity pulls you down the bowl walls and ramps, pushing only works on the ground
     const e = 0.4, sx = (groundY(P.x + e, P.z) - groundY(P.x - e, P.z)) / (2 * e), sz = (groundY(P.x, P.z + e) - groundY(P.x, P.z - e)) / (2 * e);
     const slope = sx * Math.sin(P.h) + sz * Math.cos(P.h); sxG = sx; szG = sz;
     if (onGround) {
+      const offT = k === 'bike' && (dhNear(P.x, P.z)?.d ?? 99) > DH.hw + 0.8;
       P.v += -18 * slope * dt;
       if (keys.gas && P.v < top) P.v += 7 * dt;
-      if (keys.brake) P.v -= Math.sign(P.v) * Math.min(Math.abs(P.v), 10 * dt);
-      P.v -= P.v * 0.12 * dt;
+      if (keys.brake) P.v -= Math.sign(P.v) * Math.min(Math.abs(P.v), 12 * dt);
+      P.v -= P.v * (k === 'bike' ? (offT ? 1.6 : 0.3) : 0.12) * dt;
+      if (offT && G.msgT <= 0 && P.v > 3) say('OFF THE TRAIL', 0.6);
       // rolled back down the wall: turn round so you keep going forwards
       if (P.v < -0.5) { P.h += Math.PI; P.v = -P.v; }
     }
-    P.v = clamp(P.v, -2, 18); P.pushing = onGround && keys.gas;
+    P.v = clamp(P.v, -2, k === 'bike' ? 22 : 18); P.pushing = onGround && keys.gas;
   } else {
     const rate = k === 'foot' ? 14 : want === 0 ? 4 : 6;
     P.v = lerp(P.v, want, 1 - Math.exp(-rate * dt));
@@ -1025,22 +1149,24 @@ function moveFoot(dt) {
   const ox = P.x, oz = P.z;
   P.x += Math.sin(P.h) * P.v * dt; P.z += Math.cos(P.h) * P.v * dt;
   collide(P, 0.5, k === 'foot' ? null : walkBump, true);
-  if (onMountain(P.x, P.z)) { P.x = clamp(P.x, MX - 60, MX + 60); P.z = Math.min(P.z, MZ1 - 4); } else { P.x = clamp(P.x, -195, 195); P.z = clamp(P.z, -195, 230); }
+  if (onMountain(P.x, P.z)) { P.x = clamp(P.x, MX - 60, MX + 60); P.z = Math.min(P.z, MZ1 - 4); } else if (onBikeHill(P.x, P.z)) { P.x = clamp(P.x, DH.X - DH.W + 3, DH.X + DH.W - 3); P.z = Math.min(P.z, DH.Z1 - 4); } else { P.x = clamp(P.x, -195, 195); P.z = clamp(P.z, -195, 230); }
   let gy = groundY(P.x, P.z);
   if (gy - Math.max(P.y, gy0) > 0.7) { P.x = ox; P.z = oz; P.v *= -0.2; gy = gy0; if (k !== 'foot') walkBump(); }   // the side of the deck is a wall
-  if (k === 'blades') {
+  if (rolling) {
     if (onGround) {
       // follow the ground; going up fast and the ground flattens or drops away (bowl lip, kicker) = you fly
       const rise = (gy - gy0) / dt;
-      if ((P.lastRise || 0) > 1.5 && rise < P.lastRise * 0.5) P.vy = Math.min(P.lastRise * 1.15, 10); else P.vy = rise + 20 * dt;
+      if ((P.lastRise || 0) > 1.5 && rise < P.lastRise * 0.5) P.vy = Math.min(P.lastRise * 1.15, 10);
+      else if (rise < -9 && (P.lastRise || 0) > -4) P.vy = Math.max(0, P.lastRise || 0);   // ground drops away under you (a drop): fly off it
+      else P.vy = rise + 20 * dt;
       P.lastRise = rise;
-      P.x -= sxG * 4 * dt; P.z -= szG * 4 * dt;   // slide down the wall a bit when carving round it
+      if (k === 'blades') { P.x -= sxG * 4 * dt; P.z -= szG * 4 * dt; }   // slide down the wall a bit when carving round it
     } else P.lastRise = 0;
   }
   if ((k === 'foot' || k === 'blades') && keys.hand && onGround) { P.vy = k === 'blades' ? 7 : 6.5; }
   P.vy -= 20 * dt; P.y = Math.max(gy, P.y + P.vy * dt);
   if (P.y > gy + 0.6) P.air = true;
-  if (P.y === gy) { if (P.air && k === 'blades' && G.mission?.giver === 'kai') { G.airs = (G.airs || 0) + 1; say(['NICE AIR', 'SENT IT', 'NOT BAD FOR A SEA SLIME', 'STOMPED'][G.airs % 4], 1); sfx('ok'); } P.air = false; P.vy = 0; }
+  if (P.y === gy) { if (P.air && (k === 'blades' || k === 'bike') && (G.mission?.giver === 'kai' || G.mission?.giver === 'sue')) { G.airs = (G.airs || 0) + 1; say((k === 'bike' ? ['SENT IT', 'BIG AIR', 'WHIP IT', 'STOMPED', 'NOT BAD FOR A SEA SLIME'] : ['NICE AIR', 'SENT IT', 'NOT BAD FOR A SEA SLIME', 'STOMPED'])[G.airs % (k === 'bike' ? 5 : 4)], 1); sfx('ok'); } P.air = false; P.vy = 0; }
 }
 function moveBoard(dt) {
   const e = 0.6, dx = (snowH(P.x + e, P.z) - snowH(P.x - e, P.z)) / (2 * e), dz = (snowH(P.x, P.z + e) - snowH(P.x, P.z - e)) / (2 * e);
@@ -1113,7 +1239,7 @@ function missionUpdate(dt) {
   if (P.mode === 'foot') {
     if (nearGiver()) p = 'E: talk to ' + nearGiver().name;
     else if (st?.t === 'climb' && near(places.rock.x, places.rock.z, 7)) p = 'E: climb';
-    else if (st?.t === 'walk' && st.use && near(places[st.to].x, places[st.to].z, 4)) p = 'E: ride the chairlift';
+    else if (st?.t === 'walk' && st.use && near(places[st.to].x, places[st.to].z, 4)) p = st.to === 'uplift' ? 'E: uplift to the top' : 'E: ride the chairlift';
     else if (near(car.x, car.z, 5)) p = st?.t === 'getbike' ? 'E: take the bike' : 'E: get in the van';
   }
   prompt(p);
@@ -1255,7 +1381,8 @@ const SONGS = {
   arrive: [6, track('G5:2 C6:2 E6:2 G6:4 E6:2 G6:8'), track('C3:4 E3:4 G3:12')]
 };
 const M = { song: null, jingle: null, ch: [{ i: 0, t: 0 }, { i: 0, t: 0 }] };
-function song(name) { if (M.song === name) return; M.song = name; if (!M.jingle) resetCh(); }
+function radioOverride() { try { return X.radio > 0 && P.mode === 'van'; } catch (e) { return false; } }
+function song(name) { if (radioOverride()) name = 'silence'; if (M.song === name) return; M.song = name; if (!M.jingle) resetCh(); }
 function jingle(name) { M.jingle = name; resetCh(); }
 function resetCh() { if (!ac) return; const t = ac.currentTime + 0.05; M.ch = [{ i: 0, t }, { i: 0, t }]; }
 function musicTick() {
@@ -1370,7 +1497,7 @@ function update(dt) {
   if (P.mode === 'foot' || P.mode === 'bike' || P.mode === 'blades') { moveFoot(dt); poseFoot(dt); }
   else if (P.mode === 'board') { moveBoard(dt); poseFoot(dt); }
   if (G.mode === 'town') townUpdate(dt);
-  else if (G.mode === 'road') { roadUpdate(dt); flag.visible = ring.visible = beam.visible = arrowHolder.visible = false; prompt(''); }
+  else if (G.mode === 'road') { radioSong('road'); roadUpdate(dt); flag.visible = ring.visible = beam.visible = arrowHolder.visible = false; prompt(''); }
   if (pip.visible) { const a = pip.userData.arms[1]; a.rotation.z = Math.PI * 0.85 + Math.sin(performance.now() / 160) * 0.3; }
   for (const d of dests) if (d.visible && d.userData.sea) d.userData.sea.position.y = Math.sin(performance.now() / 700) * 0.15;
   if (G.msgT > 0) { G.msgT -= dt; if (G.msgT <= 0) $('msg').style.opacity = 0; }
@@ -1415,7 +1542,7 @@ function loadGame() {
     const d = JSON.parse(localStorage.getItem(SAVE_KEY) || 'null'); if (!d) return false;
     Object.assign(G, { cash: d.cash | 0, done: d.done | 0, level: d.level | 0, leg: d.leg | 0, vans: Math.max(0, d.vans ?? 3), best: d.best | 0 });
     (d.doneM || []).forEach(k => doneM.add(k)); (d.cards || []).forEach(c => X.cards.add(c)); (d.stunts || []).forEach(c => X.stunts.add(c));
-    X.radio = d.radio | 0; X.paint = d.paint | 0; return true;
+    X.radio = (d.radio | 0) % 8; X.paint = d.paint | 0; return true;
   } catch (e) { return false; }
 }
 function saveData() { return { cash: G.cash, done: G.done, level: G.level, leg: G.leg, vans: G.vans, best: G.best, doneM: [...doneM], cards: [...X.cards], stunts: [...X.stunts], radio: X.radio, paint: X.paint }; }
@@ -1576,9 +1703,48 @@ function carVertical(dt, fwd) {
 }
 
 // ---- van radio
-const STATIONS = ['AUTO', 'SEA SLIME FM', 'CRAG ROCK', 'RADIO OFF'];
-function radioNext() { X.radio = (X.radio + 1) % STATIONS.length; say('📻 ' + STATIONS[X.radio], 1.2); $('radio').textContent = '📻 ' + STATIONS[X.radio]; saveGame(); }
-function radioSong(auto) { if (P.mode !== 'van' || X.radio === 0) return auto; return ['', 'fm', 'rock', 'silence'][X.radio]; }
+// game music, or real live UK stations (looked up by name on radio-browser.info, so the stream addresses stay current)
+const STATIONS = [
+  { name: 'GAME MUSIC' }, { name: 'BBC RADIO 1', q: 'BBC Radio 1' }, { name: 'CAPITAL', q: 'Capital London' }, { name: 'CAPITAL XTRA', q: 'Capital XTRA' },
+  { name: 'KISS', q: 'KISS UK' }, { name: 'HEART', q: 'Heart London' }, { name: 'RADIO X', q: 'Radio X' }, { name: 'RADIO OFF' }
+];
+const liveAudio = new Audio(); liveAudio.preload = 'none'; liveAudio.volume = 0.8;
+const streamCache = {};
+async function findStream(st) {
+  if (streamCache[st.q]) return streamCache[st.q];
+  for (const host of ['de1.api.radio-browser.info', 'nl1.api.radio-browser.info', 'at1.api.radio-browser.info']) {
+    try {
+      const r = await fetch(`https://${host}/json/stations/search?name=${encodeURIComponent(st.q)}&countrycode=GB&hidebroken=true&order=clickcount&reverse=true&limit=12`);
+      const list = await r.json();
+      const ok = list.filter(x => /^https:/.test(x.url_resolved || '') && !x.hls && !/\.m3u8|\.pls|\.m3u(\?|$)/i.test(x.url_resolved));
+      const want = st.q.toLowerCase().split(' ')[0];
+      const pick = ok.find(x => x.name.toLowerCase().startsWith(want)) || ok[0];
+      if (pick) return (streamCache[st.q] = pick.url_resolved);
+    } catch (e) { }
+  }
+  return null;
+}
+let radioToken = 0;
+async function radioApply() {
+  const st = STATIONS[X.radio % STATIONS.length], tok = ++radioToken;
+  $('radio').textContent = '📻 ' + st.name;
+  const live = !!st.q && P.mode === 'van' && G.mode !== 'arrive';
+  if (!live) { liveAudio.pause(); return; }
+  if (liveAudio.dataset.q === st.q && !liveAudio.paused) return;
+  const url = await findStream(st); if (tok !== radioToken) return;
+  if (!url) { say('📻 CAN’T REACH ' + st.name, 1.5); return; }
+  if (liveAudio.dataset.q !== st.q) { liveAudio.src = url; liveAudio.dataset.q = st.q; }
+  liveAudio.play().catch(() => say('📻 TAP THE RADIO AGAIN', 1.2));
+}
+liveAudio.addEventListener('error', () => { if (liveAudio.dataset.q) { delete streamCache[liveAudio.dataset.q]; liveAudio.dataset.q = ''; say('📻 STATION DROPPED OUT', 1.5); } });
+function radioNext() { X.radio = (X.radio + 1) % STATIONS.length; const st = STATIONS[X.radio]; say('📻 ' + st.name + (st.q && P.mode !== 'van' ? ' (plays in the van)' : ''), 1.4); radioApply(); saveGame(); }
+let lastRadioMode = '';
+function radioSong(auto) {
+  const st = STATIONS[X.radio % STATIONS.length], key = P.mode + G.mode;
+  if (key !== lastRadioMode) { lastRadioMode = key; radioApply(); }   // radio on when you get in the van, off when you get out
+  if (P.mode !== 'van' || !X.radio) return auto;
+  return 'silence';
+}
 
 // ---- paint job at Gaz's garage: lose the cops
 function paintUpdate(dt) {
@@ -1610,6 +1776,10 @@ function openMenu() { if ($('menu').style.display === 'grid') return closeMenu()
 function closeMenu() { $('menu').style.display = 'none'; if (menuPaused) G.paused = false; }
 $('menuB').addEventListener('click', e => { e.stopPropagation(); openMenu(); });
 $('menuX').addEventListener('click', closeMenu);
+$('newB').addEventListener('click', () => {
+  if ($('newB').dataset.sure !== '1') { $('newB').dataset.sure = '1'; $('newB').textContent = 'Tap again: wipe progress and start again'; setTimeout(() => { $('newB').dataset.sure = ''; $('newB').textContent = 'Start a new game'; }, 4000); return; }
+  clearSave(); location.reload();
+});
 $('copyB').addEventListener('click', async () => { try { await navigator.clipboard.writeText($('codeOut').value); $('codeMsg').textContent = 'Copied. Paste it into Load on the other device.'; } catch (e) { $('codeOut').select(); $('codeMsg').textContent = 'Press and hold the code to copy it.'; } });
 $('loadB').addEventListener('click', () => {
   const d = readCode($('codeIn').value); if (!d) { $('codeMsg').textContent = 'That code doesn’t look right — check it copied fully.'; return; }
@@ -1617,7 +1787,7 @@ $('loadB').addEventListener('click', () => {
   $('codeMsg').textContent = `Loaded £${d.cash}, ${d.done} jobs, ${d.cards.length}/7 cards. Restarting…`; setTimeout(() => location.reload(), 900);
 });
 $('startLoad').addEventListener('click', e => { e.stopPropagation(); menuPaused = false; $('codeOut').value = makeCode(); $('codeMsg').textContent = 'Paste a save code from another device:'; $('menu').style.display = 'grid'; });
-$('radio').addEventListener('click', e => { e.stopPropagation(); radioNext(); }); $('radio').textContent = '📻 ' + STATIONS[X.radio];
+$('radio').addEventListener('click', e => { e.stopPropagation(); radioNext(); }); $('radio').textContent = '📻 ' + STATIONS[X.radio % STATIONS.length].name;
 $('obj').textContent = 'Ready'; frame();
 $('go').addEventListener('click', () => {
   $('start').remove(); audioStart(); G.paused = false; newJob(); say('LETS GO');
