@@ -952,10 +952,10 @@ function loseVan(why) {
 
 // ------------------------------------------------------------------ controls
 const keys = {};
-const KM = { ArrowUp: 'gas', KeyW: 'gas', ArrowDown: 'brake', KeyS: 'brake', ArrowLeft: 'left', KeyA: 'left', ArrowRight: 'right', KeyD: 'right', ShiftLeft: 'boost', ShiftRight: 'boost', Space: 'hand', KeyJ: 'hand', KeyE: 'use', KeyR: 'radio', KeyF: 'use', Enter: 'use' };
+const KM = { ArrowUp: 'gas', KeyW: 'gas', ArrowDown: 'brake', KeyS: 'brake', ArrowLeft: 'left', KeyA: 'left', ArrowRight: 'right', KeyD: 'right', ShiftLeft: 'boost', ShiftRight: 'boost', Space: 'hand', KeyJ: 'hand', KeyE: 'use', KeyR: 'radio', KeyM: 'music', KeyF: 'use', Enter: 'use' };
 addEventListener('keydown', e => {
   const k = KM[e.code]; if (!k) return; e.preventDefault();
-  if (!keys[k]) { if (k === 'radio') radioNext(); if (k === 'use') onUse(); if (P.mode === 'climb' && (k === 'hand' || k === 'gas')) climbPress(); }
+  if (!keys[k]) { if (k === 'radio') radioNext(); if (k === 'music') musicToggle(); if (k === 'use') onUse(); if (P.mode === 'climb' && (k === 'hand' || k === 'gas')) climbPress(); }
   keys[k] = true;
 });
 addEventListener('keyup', e => { const k = KM[e.code]; if (k) { keys[k] = false; e.preventDefault(); } });
@@ -1075,6 +1075,36 @@ function knockLamp(L, nx, nz) {
   L.down = true; L.ax = -nz; L.az = nx; G.cash += 10; G.heat = Math.min(5, G.heat + 1); G.heatT = 0;
   say('LAMPPOST DOWN'); sfx('smash'); car.vx *= 0.8; car.vz *= 0.8; return true;
 }
+// ---- crash damage on traffic, and smoke puffs
+const puffs = [], puffGeo = new THREE.SphereGeometry(0.5, 8, 6);
+function puff(x, y, z, n = 3, col = '#6b6b6b') {
+  for (let i = 0; i < n; i++) {
+    let p = puffs.find(p => !p.on); if (!p) { p = { m: new THREE.Mesh(puffGeo, new THREE.MeshStandardMaterial({ color: col, transparent: true, opacity: 0.6, depthWrite: false })) }; scene.add(p.m); puffs.push(p); }
+    Object.assign(p, { on: true, t: 0, vx: rand(-1, 1), vy: rand(1.5, 3), vz: rand(-1, 1) }); p.m.material.color.set(col); p.m.position.set(x + rand(-0.4, 0.4), y, z + rand(-0.4, 0.4)); p.m.visible = true;
+  }
+}
+function puffUpdate(dt) { for (const p of puffs) { if (!p.on) continue; p.t += dt; p.m.position.x += p.vx * dt; p.m.position.y += p.vy * dt; p.m.position.z += p.vz * dt; p.m.scale.setScalar(1 + p.t * 2.2); p.m.material.opacity = Math.max(0, 0.6 * (1 - p.t / 1.4)); if (p.t > 1.4) { p.on = false; p.m.visible = false; } } }
+function damageCar(t, nx, nz, hitV) {
+  if (!t.mats) {
+    // give this car its own paint so dents and scorch only show on it
+    t.mats = []; const seen = new Map();
+    t.obj.traverse(o => { if (o.isMesh && o.material && o.material !== glass && o.material.color) { if (!seen.has(o.material)) { const m = o.material.clone(); seen.set(o.material, m); t.mats.push(m); } o.material = seen.get(o.material); } });
+    t.base = t.obj.children.map(c => [c.position.clone(), c.rotation.clone()]); t.origCols = t.mats.map(m => m.color.clone());
+  }
+  t.dmg = Math.min(3, (t.dmg || 0) + (hitV > 18 ? 2 : 1));
+  t.stopT = t.dmg >= 3 ? 12 : 3; t.offX = (t.offX || 0) + nx * hitV * 0.12; t.offZ = (t.offZ || 0) + nz * hitV * 0.12; t.yaw = (t.yaw || 0) + rand(-0.6, 0.6);
+  // crumple: knock the panels about a bit, darker and scuffed with each hit
+  t.obj.children.forEach((c, i) => { if (i > 1) return; c.rotation.z += rand(-0.08, 0.08) * t.dmg; c.rotation.x += rand(-0.05, 0.05) * t.dmg; c.position.y -= 0.04 * t.dmg; });
+  t.obj.children[1].scale.y = Math.max(0.7, 1 - 0.1 * t.dmg);
+  for (const m of t.mats) m.color.lerp(new THREE.Color('#3a3a3a'), 0.22);
+  puff(t.obj.position.x, 1.2, t.obj.position.z, 4 + t.dmg * 2, t.dmg >= 3 ? '#2b2b2b' : '#8a8a8a');
+  G.cash += 10 * t.dmg; X.smashN++; if (X.smashN % 4 === 0) { G.heat = Math.min(5, G.heat + 1); G.heatT = 0; }
+}
+// a wrecked car gets towed: it comes back fixed somewhere else down the road
+function fixCar(t) {
+  t.obj.children.forEach((c, i) => { const b = t.base[i]; if (b) { c.position.copy(b[0]); c.rotation.copy(b[1]); } c.scale.set(1, 1, 1); });
+  t.mats.forEach((m, i) => m.color.copy(t.origCols[i])); t.dmg = 0; t.offX = t.offZ = t.yaw = 0; t.t = -t.t;
+}
 function cargoBump() {
   const st = G.mission?.steps[G.step];
   if (st?.cargo) { G.time = Math.max(1, G.time - 2); say(st.cargo); return true; }
@@ -1094,10 +1124,10 @@ function drive(dt) {
   let fwd = car.vx * Math.sin(car.h) + car.vz * Math.cos(car.h);
   let side = car.vx * Math.cos(car.h) - car.vz * Math.sin(car.h);
   const input = P.mode === 'van' && G.mode !== 'arrive';
-  const boost = input && keys.boost ? 1.45 : 1;
+  const boost = input && keys.boost ? 1.4 : 1;
   const onGrass = G.mode === 'road' ? Math.abs(laneOffset()) > 8 : !ROADS.some(r => Math.abs(car.x - r) < RW / 2 + 1 || Math.abs(car.z - r) < RW / 2 + 1);
-  const maxV = (onGrass ? 15 : (G.mode === 'road' ? 40 : 27)) * boost;
-  if (input && keys.gas) fwd += (fwd < maxV ? 18 * boost : -10) * dt;
+  const maxV = (onGrass ? 20 : (G.mode === 'road' ? 44 : 37)) * boost;
+  if (input && keys.gas) fwd += (fwd < maxV ? (fwd < 15 ? 26 : 19) * boost : -10) * dt;
   else if (input && keys.brake) fwd += (fwd > 0.5 ? -38 : (fwd > -9 ? -12 : 0)) * dt;
   else fwd -= Math.sign(fwd) * Math.min(Math.abs(fwd), (input ? 6 : 20) * dt);
   if (fwd > maxV) fwd = lerp(fwd, maxV, dt * 2);
@@ -1354,6 +1384,13 @@ function tone(f, d, type = 'square', v = 0.08, slide, t) {
 function sfx(k) {
   if (k === 'ok') { tone(523, 0.12); setTimeout(() => tone(659, 0.12), 110); setTimeout(() => tone(784, 0.25), 220); }
   if (k === 'bump') tone(140, 0.25, 'square', 0.12, 60);
+  if (k === 'crash' && ac) {
+    const n = ac.sampleRate * 0.5, b = ac.createBuffer(1, n, ac.sampleRate), d = b.getChannelData(0);
+    for (let i = 0; i < n; i++) d[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / n, 2.5);
+    const src = ac.createBufferSource(), g = ac.createGain(), lp = ac.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 2200;
+    src.buffer = b; g.gain.value = 0.5; src.connect(lp).connect(g).connect(master); src.start();
+    tone(110, 0.35, 'sawtooth', 0.12, 40); tone(620, 0.12, 'square', 0.05, 180); setTimeout(() => tone(1400, 0.08, 'triangle', 0.05, 900), 90);
+  }
   if (k === 'smash') { tone(900, 0.3, 'sawtooth', 0.08, 120); tone(200, 0.3, 'square', 0.08, 50); }
   if (k === 'bust') tone(300, 0.6, 'square', 0.1, 80);
   if (k === 'baa') tone(420, 0.4, 'triangle', 0.12, 380);
@@ -1381,6 +1418,7 @@ const SONGS = {
   arrive: [6, track('G5:2 C6:2 E6:2 G6:4 E6:2 G6:8'), track('C3:4 E3:4 G3:12')]
 };
 const M = { song: null, jingle: null, ch: [{ i: 0, t: 0 }, { i: 0, t: 0 }] };
+function musicMuted() { try { return !!X.musicOff; } catch (e) { return false; } }
 function radioOverride() { try { return X.radio > 0 && P.mode === 'van'; } catch (e) { return false; } }
 function song(name) { if (radioOverride()) name = 'silence'; if (M.song === name) return; M.song = name; if (!M.jingle) resetCh(); }
 function jingle(name) { M.jingle = name; resetCh(); }
@@ -1395,7 +1433,7 @@ function musicTick() {
       while (ch.t < ac.currentTime + 0.4) {
         if (ch.i >= tr.length) { if (M.jingle) { if (c === 0) { M.jingle = null; resetCh(); setTimeout(musicTick, 120); return; } break; } ch.i = 0; }
         const [n, l] = tr[ch.i++], d = l * unit;
-        if (n !== 'R') tone(hz(n), d * 0.95, c ? 'triangle' : 'square', c ? 0.09 : 0.028, null, ch.t);
+        if (n !== 'R' && !musicMuted()) tone(hz(n), d * 0.95, c ? 'triangle' : 'square', c ? 0.09 : 0.028, null, ch.t);
         ch.t += d;
       }
     }
@@ -1412,13 +1450,19 @@ function townUpdate(dt) {
   song(radioSong(cop.on ? 'chase' : onMountain(px, pz) ? 'snow' : 'town'));
   for (const L of lamps) if (L.down && L.fall < Math.PI / 2 - 0.05) { L.fall = Math.min(Math.PI / 2 - 0.05, L.fall + dt * 3.5); L.g.quaternion.setFromAxisAngle(new THREE.Vector3(L.ax, 0, L.az).normalize(), L.fall); }
   for (const t of traffic) {
-    t.t += t.dir * t.speed * dt; if (t.t > HALF) t.t = -HALF; if (t.t < -HALF) t.t = HALF;
+    if (t.stopT > 0) { t.stopT -= dt; if (t.dmg >= 3 && Math.random() < dt * 6) puff(t.obj.position.x, 1.4, t.obj.position.z, 1, '#2b2b2b'); if (t.stopT <= 0 && t.dmg >= 3) fixCar(t); }
+    else t.t += t.dir * t.speed * (t.dmg ? 0.75 : 1) * dt; if (t.t > HALF) t.t = -HALF; if (t.t < -HALF) t.t = HALF;
     const off = t.dir * 3, x = t.vertical ? t.road + off : t.t, z = t.vertical ? t.t : t.road - off;
-    t.obj.position.set(x, 0, z); t.obj.rotation.y = t.vertical ? (t.dir > 0 ? 0 : Math.PI) : (t.dir > 0 ? Math.PI / 2 : -Math.PI / 2);
+    t.obj.position.set(x + (t.offX || 0), 0, z + (t.offZ || 0)); t.obj.rotation.y = (t.vertical ? (t.dir > 0 ? 0 : Math.PI) : (t.dir > 0 ? Math.PI / 2 : -Math.PI / 2)) + (t.yaw || 0);
+    if (t.stopT <= 0 && (t.offX || t.offZ || t.yaw)) { t.offX *= 1 - dt; t.offZ *= 1 - dt; t.yaw *= 1 - dt; }
     t.cd -= dt;
     if (t.cd <= 0 && P.mode === 'van' && Math.hypot(x - car.x, z - car.z) < 3.4) {
-      t.cd = 2; const nx = car.x - x, nz = car.z - z, d = Math.hypot(nx, nz) || 1;
-      car.vx = nx / d * 8; car.vz = nz / d * 8; sfx('bump'); if (!cargoBump()) say('WATCH IT');
+      t.cd = 2; const nx = car.x - x, nz = car.z - z, d = Math.hypot(nx, nz) || 1, hitV = Math.hypot(car.vx, car.vz);
+      if (hitV > 7) {
+        // proper crash: smash sound, dent their car, shove it and stop it for a bit
+        sfx('crash'); damageCar(t, -nx / d, -nz / d, hitV); car.vx = nx / d * Math.min(10, hitV * 0.4) + car.vx * 0.35; car.vz = nz / d * Math.min(10, hitV * 0.4) + car.vz * 0.35;
+        if (!cargoBump()) say(t.dmg >= 3 ? 'WRECKED IT' : ['CRUNCH', 'UNCALIBRATED', 'INSURANCE JOB', 'WHOOPS'][t.dmg % 4]);
+      } else { car.vx = nx / d * 8; car.vz = nz / d * 8; sfx('bump'); if (!cargoBump()) say('WATCH IT'); }
     }
     if (t.cd <= 0 && P.mode !== 'van' && Math.hypot(x - P.x, z - P.z) < 2.2) {
       t.cd = 2; const nx = P.x - x, nz = P.z - z, d = Math.hypot(nx, nz) || 1; P.x += nx / d * 2; P.z += nz / d * 2; P.v = 0; P.vy = 5; say('WATCH IT'); sfx('bump');
@@ -1450,7 +1494,7 @@ function townUpdate(dt) {
   if (cop.on) {
     const want = Math.atan2(car.x - cop.x, car.z - cop.z); let dh = want - cop.h; dh = Math.atan2(Math.sin(dh), Math.cos(dh));
     cop.h += clamp(dh, -2.2 * dt, 2.2 * dt);
-    cop.speed = lerp(cop.speed, P.mode === 'van' ? 21 + G.heat + G.level : 0, dt);
+    cop.speed = lerp(cop.speed, P.mode === 'van' ? 29 + G.heat * 1.5 + G.level : 0, dt);
     cop.x += Math.sin(cop.h) * cop.speed * dt; cop.z += Math.cos(cop.h) * cop.speed * dt;
     collide(cop, 1.6, () => { cop.speed *= 0.6; cop.h += 0.6; }, true);
     cop.obj.position.set(cop.x, 0, cop.z); cop.obj.rotation.y = cop.h;
@@ -1542,10 +1586,10 @@ function loadGame() {
     const d = JSON.parse(localStorage.getItem(SAVE_KEY) || 'null'); if (!d) return false;
     Object.assign(G, { cash: d.cash | 0, done: d.done | 0, level: d.level | 0, leg: d.leg | 0, vans: Math.max(0, d.vans ?? 3), best: d.best | 0 });
     (d.doneM || []).forEach(k => doneM.add(k)); (d.cards || []).forEach(c => X.cards.add(c)); (d.stunts || []).forEach(c => X.stunts.add(c));
-    X.radio = (d.radio | 0) % 9; X.paint = d.paint | 0; return true;
+    X.radio = (d.radio | 0) % 9; X.musicOff = !!d.musicOff; X.paint = d.paint | 0; return true;
   } catch (e) { return false; }
 }
-function saveData() { return { cash: G.cash, done: G.done, level: G.level, leg: G.leg, vans: G.vans, best: G.best, doneM: [...doneM], cards: [...X.cards], stunts: [...X.stunts], radio: X.radio, paint: X.paint }; }
+function saveData() { return { cash: G.cash, done: G.done, level: G.level, leg: G.leg, vans: G.vans, best: G.best, doneM: [...doneM], cards: [...X.cards], stunts: [...X.stunts], radio: X.radio, paint: X.paint, musicOff: !!X.musicOff }; }
 // save codes: copy progress to another device, or back it up
 function sum(str) { let h = 7; for (const ch of str) h = (h * 31 + ch.charCodeAt(0)) >>> 0; return (h % 1296).toString(36).toUpperCase().padStart(2, '0'); }
 function makeCode() { const d = saveData(), a = [d.cash, d.done, d.level, d.leg, d.vans, d.best, d.doneM.join('.'), d.cards.join('.'), d.stunts.join('.'), d.radio, d.paint].join('~'); const b = btoa(a).replace(/=+$/, ''); return 'SLIME-' + b + '-' + sum(b); }
@@ -1774,6 +1818,7 @@ async function radioApply() {
   if (tok === radioToken) say('📻 CAN’T REACH ' + st.name, 1.8);
 }
 liveAudio.addEventListener('error', () => { if (liveNow) { const n = liveNow; liveNow = ''; delete goodUrl[n]; say('📻 SIGNAL LOST — RETUNING', 1.5); radioApply(); } });
+function musicToggle() { X.musicOff = !X.musicOff; $('musicB').textContent = X.musicOff ? '🔇' : '🎵'; say(X.musicOff ? 'GAME MUSIC OFF (RADIO STILL WORKS)' : 'GAME MUSIC ON', 1.4); saveGame(); }
 function radioNext() { X.radio = (X.radio + 1) % STATIONS.length; const st = STATIONS[X.radio]; say('📻 ' + st.name + (st.urls && P.mode !== 'van' ? ' (plays in the van)' : ''), 1.4); radioApply(); saveGame(); }
 let lastRadioMode = '';
 function radioSong(auto) {
@@ -1797,7 +1842,7 @@ function paintUpdate(dt) {
 }
 function extrasUpdate(dt) {
   const px = P.mode === 'van' ? car.x : P.x, pz = P.mode === 'van' ? car.z : P.z;
-  smashUpdate(dt, px, pz); cardsUpdate(dt, px, pz, P.y); paintUpdate(dt); hrMeter();
+  smashUpdate(dt, px, pz); puffUpdate(dt); cardsUpdate(dt, px, pz, P.y); paintUpdate(dt); hrMeter();
   $('cards').textContent = `🃏 ${X.cards.size}/7   ⤴ ${X.stunts.size}/${RAMPS.length}`;
   X.saveT += dt; if (X.saveT > 15) { X.saveT = 0; saveGame(); }
 }
@@ -1824,7 +1869,8 @@ $('loadB').addEventListener('click', () => {
   $('codeMsg').textContent = `Loaded £${d.cash}, ${d.done} jobs, ${d.cards.length}/7 cards. Restarting…`; setTimeout(() => location.reload(), 900);
 });
 $('startLoad').addEventListener('click', e => { e.stopPropagation(); menuPaused = false; $('codeOut').value = makeCode(); $('codeMsg').textContent = 'Paste a save code from another device:'; $('menu').style.display = 'grid'; });
-$('radio').addEventListener('click', e => { e.stopPropagation(); radioNext(); }); $('radio').textContent = '📻 ' + STATIONS[X.radio % STATIONS.length].name;
+$('radio').addEventListener('click', e => { e.stopPropagation(); radioNext(); });
+$('musicB').addEventListener('click', e => { e.stopPropagation(); musicToggle(); }); $('musicB').textContent = X.musicOff ? '🔇' : '🎵'; $('radio').textContent = '📻 ' + STATIONS[X.radio % STATIONS.length].name;
 $('obj').textContent = 'Ready'; frame();
 $('go').addEventListener('click', () => {
   $('start').remove(); audioStart(); G.paused = false; newJob(); say('LETS GO');

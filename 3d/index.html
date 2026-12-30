@@ -16,6 +16,7 @@ canvas{display:block}
 .tl .stars{color:#ffd23f;letter-spacing:2px}
 #hr{width:110px;height:8px;background:#0006;border-radius:4px;overflow:hidden;margin:3px 0}#hrfill{height:100%;width:0;background:linear-gradient(90deg,#ffd23f,#e63946)}
 #cards{font-size:15px}
+#musicB{position:absolute;top:48px;right:62px;pointer-events:auto;background:#1b2a3acc;color:#fff;border:2px solid #fff8;border-radius:16px;padding:4px 12px;font:700 18px sans-serif}
 #menuB{position:absolute;top:48px;right:12px;pointer-events:auto;background:#1b2a3acc;color:#fff;border:2px solid #fff8;border-radius:16px;padding:4px 12px;font:700 18px sans-serif}
 #menu{position:fixed;inset:0;display:none;place-items:center;background:#0008;z-index:20}
 .mbox{background:#fffdf5;color:#2a1a10;border-radius:16px;padding:16px 20px;width:min(480px,92vw);text-align:center}.mbox p{margin:8px 0 6px}.mbox textarea{width:100%;font:13px monospace;border-radius:8px;padding:6px;box-sizing:border-box;word-break:break-all}.mbox .big{margin:6px 4px}
@@ -55,7 +56,7 @@ button.big:focus-visible{outline:3px solid #fff}
 <body>
 <div id="hud">
   <div class="tl"><div id="cash">£0</div><div class="stars" id="heat"></div><div id="vans"></div><div id="hr"><div id="hrfill"></div></div><div id="cards"></div></div>
-  <button id="radio">📻 AUTO</button><button id="menuB" aria-label="Save menu">⚙</button>
+  <button id="radio">📻 AUTO</button><button id="menuB" aria-label="Save menu">⚙</button><button id="musicB" aria-label="Game music on or off">🎵</button>
   <div class="top"><b id="obj">Loading…</b><span id="sub"></span></div>
   <div id="msg"></div>
 </div>
@@ -80,7 +81,7 @@ button.big:focus-visible{outline:3px solid #fff}
   <h1>SEA SLIME<br>VAN DASH</h1>
   <p>3D edition · for Phil, love Pip</p>
   <button class="big" id="go">Drive</button> <button class="big" id="fresh" style="display:none;background:#555">Start fresh</button><br><button id="startLoad" style="margin-top:10px;background:none;border:0;color:#fff;text-decoration:underline;font:600 15px sans-serif;cursor:pointer">Load a save code</button>
-  <div class="keys">Arrows / WASD move · E get in/out, talk · Shift boost/sprint · Space handbrake/jump · R radio</div>
+  <div class="keys">Arrows / WASD move · E get in/out, talk · Shift boost/sprint · Space handbrake/jump · R radio · M game music on/off</div>
 </div></div>
 <script type="importmap">{"imports":{"three":"./three.module.min.js"}}</script>
 <script type="module" src="./game.js"></script>
