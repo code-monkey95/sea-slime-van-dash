@@ -126,7 +126,7 @@ const blocks = [];
 for (const bx of [-120, -60, 0, 60, 120]) for (const bz of [-120, -60, 0, 60, 120]) blocks.push([bx, bz]);
 const special = {
   '120,120': 'crag', '-120,120': 'camp', '0,-60': 'chippy', '60,0': 'garage', '-60,-120': 'busstop',
-  '-120,-60': 'field', '120,-120': 'field', '0,0': 'square', '-60,60': 'skate', '60,120': 'woods', '-120,0': 'trail', '120,-60': 'woods'
+  '-120,-60': 'field', '120,-120': 'drivethru', '0,0': 'square', '-60,60': 'skate', '60,120': 'woods', '-120,0': 'trail', '120,-60': 'woods'
 };
 const places = {};
 const trees = [];
@@ -584,7 +584,7 @@ function destGroup() { const g = new THREE.Group(); g.position.set(hwX(DEST), 0,
     const r = shadowed(new THREE.Mesh(new THREE.IcosahedronGeometry(s, 1), mat('#b4553c', { flatShading: true }))); r.scale.y = 0.6; r.position.set(x, s * 0.4, z); g.add(r);
   }
   const p = person(PIP); p.position.set(14, 8 * 0.6 + 0.2, 10); g.add(p);
-  g.userData = { title: 'WELCOME TO ALBARRACÍN', line: 'Go climb now.', cam: [0, 10, -30] };
+  g.userData = { title: 'WELCOME TO ALBARRACÍN', line: 'Pip’s already on top of a boulder. Time to climb.', cam: [0, 10, -30] };
 }
 { // the sea: a beach, the yellow van on the sand, umbrella, a headland
   const g = destGroup();
@@ -597,7 +597,7 @@ function destGroup() { const g = new THREE.Group(); g.position.set(hwX(DEST), 0,
   const towel = box(2, 0.05, 3.5, '#2a9d8f', 0.02); towel.position.set(-5, 0.1, 31); g.add(towel);
   const sunB = new THREE.Mesh(new THREE.SphereGeometry(18, 24, 12), new THREE.MeshBasicMaterial({ color: '#fff2a8', fog: false })); sunB.position.set(80, 70, 420); g.add(sunB);
   const p = person(PIP); p.position.set(-4, 0, 34); p.rotation.y = Math.PI; g.add(p);
-  g.userData = { ...g.userData, title: 'THE SEA', line: 'Beach day. No wetsuit.', cam: [18, 6, 8] };
+  g.userData = { ...g.userData, title: 'THE SEA', line: 'Beach day. Mask and snorkel on, no wetsuit.', cam: [18, 6, 8] };
 }
 { // Montserrat: mad rounded rock fingers and the monastery
   const g = destGroup();
@@ -610,7 +610,7 @@ function destGroup() { const g = new THREE.Group(); g.position.set(hwX(DEST), 0,
   const mon = box(34, 12, 8, '#f2f0ea', 0.3); mon.position.set(6, 12, 62); g.add(mon);
   for (let i = 0; i < 9; i++) { const a = box(2, 3.5, 0.3, '#3a3a3a', 0.1); a.position.set(-8 + i * 3.6, 10, 57.9); g.add(a); }
   const tw = box(5, 20, 5, '#f2f0ea', 0.3); tw.position.set(26, 16, 62); g.add(tw);
-  g.userData = { title: 'MONTSERRAT', line: 'Mad rocks. Go climb.', cam: [0, 12, -20] };
+  g.userData = { title: 'MONTSERRAT', line: 'Mad rock fingers, and he loved it here. Go climb.', cam: [0, 12, -20] };
 }
 
 // ------------------------------------------------------------------ the mountain: a real snowy slope north of town, with a chairlift
@@ -658,8 +658,32 @@ function bikeGround(x, z) {
   if (outside > 0) y += 2.2 * p.k * smooth(0.2, DH.hw + 0.5, outside);   // berms on the outside of bends
   return n.d <= DH.hw ? y : lerp(y, h, smooth(DH.hw, DH.hw + 2, n.d));
 }
+// ---- snake run height (declared early: groundY uses it)
+const SN = { x0: -146, x1: 146, hw: 2.6, bank: 1.7 };
+const snZ = x => -180 + 7 * Math.sin(x * 0.045) + 3 * Math.sin(x * 0.11 + 1);
+const snU = []; { let u = 0, px = SN.x0; for (let x = SN.x0; x <= SN.x1 + 0.01; x += 0.5) { u += Math.hypot(x - px, snZ(x) - snZ(px)); px = x; snU.push(u); } }
+const snUat = x => snU[clamp(Math.round((x - SN.x0) / 0.5), 0, snU.length - 1)];
+function snRoll(u) {
+  let y = 0;
+  if (u > 14 && u < 64) y += 0.75 * Math.sin((u - 14) / 7 * Math.PI) ** 2;          // rollers
+  if (u > 74 && u < 80) y += 1.5 * (u - 74) / 6;                                      // kicker up...
+  if (u >= 80 && u < 82) y += 1.5 * (1 - (u - 80) / 2) * 0;                           // ...then it drops away
+  if (u > 95 && u < 158) y += 0.95 * Math.sin((u - 95) / 9 * Math.PI) ** 2;          // bigger rollers
+  if (u > 172 && u < 196) y += 1.7 * Math.sin((u - 172) / 24 * Math.PI);             // the spine
+  if (u > 212 && u < 272) y += 0.8 * Math.sin((u - 212) / 7.5 * Math.PI) ** 2;       // rollers to the finish
+  return y;
+}
+function snakeIn(x, z) { return x > SN.x0 - 2 && x < SN.x1 + 2 && Math.abs(z - snZ(x)) < 7; }
+function snakeH(x, z) {
+  const xs = clamp(x, SN.x0, SN.x1), dz = (snZ(xs + 0.5) - snZ(xs - 0.5)), lat = Math.abs(z - snZ(xs)) / Math.hypot(1, dz);
+  const ends = smooth(SN.x0, SN.x0 + 6, x) * smooth(SN.x1, SN.x1 - 6, x), base = snRoll(snUat(xs)) * ends;
+  if (lat <= SN.hw) return base;
+  if (lat <= SN.hw + 2) return base + (SN.bank + 0.2) * smooth(SN.hw, SN.hw + 2, lat) * ends;   // banked sides
+  if (lat <= SN.hw + 2.5) return (base + SN.bank + 0.2) * ends;                                   // the lip
+  return Math.max(0, (base + SN.bank + 0.2) * (1 - (lat - SN.hw - 2.5) / 0.6)) * ends;            // outside wall
+}
 function onMountain(x, z) { return z > MZ0 - 2 && Math.abs(x - MX) < 72; }
-function groundY(x, z) { if (onMountain(x, z)) return Math.max(0, snowH(x, z)); if (onBikeHill(x, z)) return Math.max(0, bikeGround(x, z)); const k = skateH(x, z); return k ?? 0; }
+function groundY(x, z) { if (onMountain(x, z)) return Math.max(0, snowH(x, z)); if (onBikeHill(x, z)) return Math.max(0, bikeGround(x, z)); if (snakeIn(x, z)) return snakeH(x, z); const k = skateH(x, z); return k ?? 0; }
 {
   const g = new THREE.PlaneGeometry(160, MZ1 - MZ0 + 30, 64, 110); g.rotateX(-Math.PI / 2);
   const p = g.attributes.position, col = [], c = new THREE.Color();
@@ -930,6 +954,7 @@ function startStep() {
   G.time = st.time ? Math.max(25, st.time - G.level * 3) : 0; G.cp = 0;
   st.start?.(); if (st.ride) setRide(st.ride);
   if (st.t === 'board') { G.cp = 0; G.gHit = 0; G.trick = 0; G.grind = 0; }
+  G.stuntN = 0;
 }
 function stepDone(msg) {
   const st = G.mission.steps[G.step]; st.done?.(); if (msg) say(msg); sfx('ok');
@@ -987,7 +1012,7 @@ function onUse() {
   if (P.mode !== 'foot') return;
   const g = nearGiver(); if (g) { talk(g); return; }
   if (st?.t === 'climb' && near(places.rock.x, places.rock.z, 7)) { climbStart(); return; }
-  if (st?.t === 'walk' && st.use && near(places[st.to].x, places[st.to].z, 4)) { if (st.to === 'liftBase') toTop(); else if (st.to === 'uplift') toDhTop(); return; }
+  if (st?.t === 'walk' && st.use && near(places[st.to].x, places[st.to].z, 4)) { if (st.to === 'liftBase') toTop(); else if (st.to === 'uplift') toDhTop(); else if (st.to === 'snakeStart') startSnake(); return; }
   if (near(car.x, car.z, 5)) { if (st?.t === 'getbike') { takeBike(); stepDone('BIKE OFF THE RACK'); } else getIn(); return; }
 }
 function talk(n) {
@@ -1147,7 +1172,7 @@ function drive(dt) {
   if (input && keys.hand) fwd *= Math.pow(0.6, dt);
   car.vx = Math.sin(car.h) * fwd + Math.cos(car.h) * side; car.vz = Math.cos(car.h) * fwd - Math.sin(car.h) * side;
   const cx0 = car.x, cz0 = car.z; car.x += car.vx * dt; car.z += car.vz * dt;
-  if (G.mode !== 'road' && skateH(car.x, car.z) !== null) { car.x = cx0; car.z = cz0; car.vx *= -0.3; car.vz *= -0.3; bumped(); }
+  if (G.mode !== 'road' && (skateH(car.x, car.z) !== null || (snakeIn(car.x, car.z) && snakeH(car.x, car.z) > 0.4))) { car.x = cx0; car.z = cz0; car.vx *= -0.3; car.vz *= -0.3; bumped(); }
   if (G.mode === 'road') { const o = laneOffset(); if (Math.abs(o) > 45) { car.x = hwX(car.z) + Math.sign(o) * 45; car.vx *= 0.5; } car.z = Math.max(-60, car.z); }
   else { collide(car, 1.6, bumped); car.x = clamp(car.x, -195, 195); car.z = clamp(car.z, -195, 196); }
   return { fwd };
@@ -1266,6 +1291,11 @@ function target() {
   if (st.t === 'cps') { const l = places[st.list]; return [...l[Math.min(G.cp, l.length - 1)], 'flag']; }
   if (st.t === 'board') { const g = places.gates[Math.min(G.cp, places.gates.length - 1)]; return G.cp < places.gates.length ? [g[0], g[1], 'gate'] : [MX, 236, 'finish']; }
   if (st.t === 'climb') return [places.rock.x, places.rock.z, 'rock'];
+  if (st.t === 'vcps') { const l = places[st.list]; return [...l[Math.min(G.cp, l.length - 1)], 'flag']; }
+  if (st.t === 'drivethru') return [places.drivethru.x, places.drivethru.z, 'drive'];
+  if (st.t === 'snake') return [places.snakeEnd.x, places.snakeEnd.z, 'finish'];
+  if (st.t === 'catch') return [DOG.x, DOG.z, 'dog'];
+  if (st.t === 'stunts') { const r = RAMPS.reduce((b, r) => Math.hypot(r.x - car.x, r.z - car.z) < Math.hypot(b.x - car.x, b.z - car.z) ? r : b); return [r.x - r.dx * 20, r.z - r.dz * 20, 'ramp']; }
   return null;
 }
 function missionUpdate(dt) {
@@ -1277,7 +1307,7 @@ function missionUpdate(dt) {
     if (nearGiver()) p = 'E: talk to ' + nearGiver().name;
     else if (nearShop()) p = 'E: Gaz’s shop';
     else if (st?.t === 'climb' && near(places.rock.x, places.rock.z, 7)) p = 'E: climb';
-    else if (st?.t === 'walk' && st.use && near(places[st.to].x, places[st.to].z, 4)) p = st.to === 'uplift' ? 'E: uplift to the top' : 'E: ride the chairlift';
+    else if (st?.t === 'walk' && st.use && near(places[st.to].x, places[st.to].z, 4)) p = st.to === 'uplift' ? 'E: uplift to the top' : st.to === 'snakeStart' ? 'E: blades on' : 'E: ride the chairlift';
     else if (near(car.x, car.z, 5)) p = st?.t === 'getbike' ? 'E: take the bike' : 'E: get in the van';
   }
   prompt(p);
@@ -1285,9 +1315,14 @@ function missionUpdate(dt) {
   if (st.time) { G.time -= dt; if (G.time <= 0) { loseVan('TOO LATE'); return; } }
   if (st.t === 'drive' && P.mode === 'van') {
     const pl = places[st.to];
-    if (Math.hypot(car.x - pl.x, car.z - pl.z) < (pl.r ?? 5)) { if (Math.hypot(car.vx, car.vz) < 1.5) { stepDone(st.garage ? 'VAN FIXED' : 'ARRIVED'); return; } else if (G.msgT <= 0) say('STOP ON IT', 0.8); }
+    if (Math.hypot(car.x - pl.x, car.z - pl.z) < (st.r ?? pl.r ?? 5)) { if (Math.hypot(car.vx, car.vz) < 1.5) { stepDone(st.garage ? 'VAN FIXED' : 'ARRIVED'); return; } else if (G.msgT <= 0) say('STOP ON IT', 0.8); }
   }
   if (st.t === 'walk' && !st.use && P.mode === 'foot' && near(places[st.to].x, places[st.to].z, 3.5)) { stepDone('THERE YOU GO'); return; }
+  if (st.t === 'snake') { snakeUpdate(dt); return; }
+  if (st.t === 'catch') { dogUpdate(dt); return; }
+  if (st.t === 'drivethru' && inDriveThru()) { if (Math.hypot(car.vx, car.vz) < 12) { stepDone('ORDER UP'); sfx('ok'); return; } else if (G.msgT <= 0) say('SLOW DOWN!', 0.7); }
+  if (st.t === 'vcps' && P.mode === 'van') { const l = places[st.list], [fx, fz] = l[G.cp]; if (Math.hypot(car.x - fx, car.z - fz) < 6) { G.cp++; tone(880, 0.12, 'square', 0.07); if (G.cp >= l.length) { stepDone('DONE'); return; } say(st.list === 'burgerDrops' ? `DELIVERED ${G.cp}/3` : 'NEXT FLAG', 0.8); } }
+  if (st.t === 'stunts' && (G.stuntN || 0) >= st.n) { stepDone('GOT THE SHOT'); return; }
   if (st.t === 'cps') {
     const l = places[st.list], [fx, fz] = l[G.cp];
     if (near(fx, fz, 3.4)) { G.cp++; tone(880, 0.12, 'square', 0.07); if (G.cp >= l.length) { setRide('foot'); stepDone('DONE'); return; } say('NEXT FLAG', 0.7); }
@@ -1369,7 +1404,8 @@ function arriveDest() {
   const raceLine = RACE.on ? (RACE.won ? '  You beat Big Dave! +£400' : '  Big Dave beat you there.') : ''; if (RACE.on && RACE.won) G.cash += 400; RACE.on = false; rival.visible = false;
   keys.gas = false;
   const d = dests[G.leg].userData;
-  later(3.4, () => showScene(d.title, d.line + '  +£500' + raceLine, () => { G.leg = (G.leg + 1) % 3; backToTown(); }));
+  const dg = DEST_GAMES[G.leg % 3];
+  later(3.4, () => showScene(d.title, d.line + '  +£500' + raceLine, () => showScene(dg[0], dg[1], () => mgStart(dg[2]()), 'Let’s go'), 'Carry on'));
 }
 function backToTown() {
   RACE.on = false; rival.visible = false; hemi.intensity = 1.1; sun.intensity = 2.6;
@@ -1760,7 +1796,7 @@ function carVertical(dt, fwd) {
   } else {
     car.airT += dt; car.vy -= 22 * dt; car.y += car.vy * dt;
     if (car.y <= gh) {
-      car.y = gh; car.air = false; sfx('bump');
+      car.y = gh; car.air = false; sfx('bump'); G.stuntN = (G.stuntN || 0) + 1;
       const pay = Math.round(car.airT * 40) * 5, uniq = !X.stunts.has(car.jumpR.i);
       if (uniq) X.stunts.add(car.jumpR.i);
       G.cash += pay + (uniq ? 250 : 0); say(uniq ? `UNIQUE STUNT! +£${pay + 250}  (${X.stunts.size}/${RAMPS.length})` : `STUNT +£${pay}`, 2); saveGame();
@@ -2066,6 +2102,424 @@ function tunnelLight(dt) {
   if (inT && !TUN.said) { TUN.said = true; say('PYRENEES TUNNEL', 1.5); }
   if (!inT) TUN.said = car.z > TUN.z1;
 }
+
+// ================================================================== BATCH B: games at the end of each road trip (2D canvas, drawn over the 3D arrival scene)
+const MG = { on: false, g: null, t: 0, last: 0, ptr: null, keys: {}, q: [] };
+function mgLater(sec, fn) { MG.q.push({ t: sec, fn }); }
+function mgTick(dt) { for (const e of MG.q) e.t -= dt; const due = MG.q.filter(e => e.t <= 0); MG.q = MG.q.filter(e => e.t > 0); due.forEach(e => e.fn()); }
+const mgc = document.createElement('canvas'); mgc.id = 'mg'; document.body.appendChild(mgc);
+const mx = mgc.getContext('2d');
+function mgSize() { const d = Math.min(2, window.devicePixelRatio || 1); mgc.width = innerWidth * d; mgc.height = innerHeight * d; mgc.style.width = innerWidth + 'px'; mgc.style.height = innerHeight + 'px'; mx.setTransform(d, 0, 0, d, 0, 0); }
+addEventListener('resize', () => MG.on && mgSize());
+const mgW = () => innerWidth, mgH = () => innerHeight;
+function mgStart(game) {
+  MG.g = game; MG.on = true; MG.t = 0; MG.q = []; mgSize(); mgc.style.display = 'block'; document.body.classList.add('mgOn'); G.paused = true;
+  game.init(); MG.last = performance.now(); requestAnimationFrame(mgLoop);
+}
+function mgEnd(title, line, pay) {
+  MG.on = false; mgc.style.display = 'none'; document.body.classList.remove('mgOn'); G.cash += pay; saveGame();
+  showScene(title, line + (pay ? `  +£${pay}` : ''), () => { G.leg = (G.leg + 1) % 3; backToTown(); }, 'Back to town');
+}
+function mgLoop() {
+  const now = performance.now();
+  if (!MG.on) return;
+  const dt = Math.min(0.05, (now - MG.last) / 1000); MG.last = now; MG.t += dt;
+  const k = { left: keys.left || MG.keys.left, right: keys.right || MG.keys.right, up: keys.gas || MG.keys.up, down: keys.brake || MG.keys.down, act: keys.hand || keys.use };
+  MG.g.update(dt, k); if (MG.on) { MG.g.draw(mx, mgW(), mgH()); requestAnimationFrame(mgLoop); }
+}
+const mgPos = e => { const r = mgc.getBoundingClientRect(); return { x: e.clientX - r.left, y: e.clientY - r.top }; };
+mgc.addEventListener('pointerdown', e => { e.preventDefault(); mgc.setPointerCapture(e.pointerId); MG.ptr = mgPos(e); MG.g?.tap?.(MG.ptr.x, MG.ptr.y); });
+mgc.addEventListener('pointermove', e => { if (MG.ptr) MG.ptr = mgPos(e); });
+mgc.addEventListener('pointerup', () => { MG.ptr = null; }); mgc.addEventListener('pointercancel', () => { MG.ptr = null; });
+function mgHud(c, W, txt, sub) {
+  c.fillStyle = '#0009'; c.fillRect(0, 0, W, 54); c.fillStyle = '#fff'; c.font = '800 19px system-ui,sans-serif'; c.textAlign = 'center'; c.fillText(txt, W / 2, 24);
+  c.font = '600 14px system-ui,sans-serif'; c.fillStyle = '#ffd23f'; c.fillText(sub, W / 2, 44); c.textAlign = 'left';
+}
+function bar(c, x, y, w, h, f, col, label) { c.fillStyle = '#0008'; c.fillRect(x, y, w, h); c.fillStyle = col; c.fillRect(x, y, w * clamp(f, 0, 1), h); c.strokeStyle = '#fff8'; c.strokeRect(x, y, w, h); if (label) { c.fillStyle = '#fff'; c.font = '700 11px system-ui,sans-serif'; c.fillText(label, x + 4, y + h - 3); } }
+function banner(c, W, H, t, a) { if (a <= 0) return; c.globalAlpha = Math.min(1, a); c.fillStyle = '#000a'; c.fillRect(0, H * 0.42, W, 56); c.fillStyle = '#ffd23f'; c.font = '900 28px system-ui,sans-serif'; c.textAlign = 'center'; c.fillText(t, W / 2, H * 0.42 + 38); c.textAlign = 'left'; c.globalAlpha = 1; }
+// a little cartoon Phil, used by all three games
+function drawPhil(c, x, y, s, pose = {}) {
+  c.save(); c.translate(x, y); c.scale(s, s); c.lineCap = 'round'; c.lineJoin = 'round';
+  const arm = (ax, ay) => { c.strokeStyle = '#efc3a4'; c.lineWidth = 5; c.beginPath(); c.moveTo(0, -20); c.lineTo(ax, ay); c.stroke(); };
+  const leg = (lx, ly) => { c.strokeStyle = '#2f3b4c'; c.lineWidth = 7; c.beginPath(); c.moveTo(0, 6); c.lineTo(lx, ly); c.stroke(); };
+  leg(...(pose.l1 || [-8, 30])); leg(...(pose.l2 || [8, 30]));
+  c.fillStyle = pose.top || '#8a8f96'; c.beginPath(); c.roundRect(-11, -26, 22, 34, 7); c.fill();
+  arm(...(pose.a1 || [-16, -40])); arm(...(pose.a2 || [16, -40]));
+  c.fillStyle = '#efc3a4'; c.beginPath(); c.arc(0, -36, 10, 0, 7); c.fill();
+  c.fillStyle = '#7a6a58'; c.beginPath(); c.arc(0, -31, 8, 0.15, Math.PI - 0.15); c.fill();   // greying beard
+  if (pose.helmet !== false) { c.fillStyle = '#2563eb'; c.beginPath(); c.arc(0, -39, 11, Math.PI, 0); c.fill(); }
+  if (pose.mask) { c.fillStyle = '#7fd3ff'; c.strokeStyle = '#111'; c.lineWidth = 2; c.beginPath(); c.roundRect(-9, -41, 18, 8, 3); c.fill(); c.stroke(); c.strokeStyle = '#ffd23f'; c.lineWidth = 3; c.beginPath(); c.moveTo(8, -38); c.lineTo(12, -52); c.stroke(); }
+  c.restore();
+}
+
+// ---------------------------------------------------------------- ALBARRACÍN: bouldering on the red sandstone
+function gameBoulder() {
+  const PROBLEMS = [['Warm-up', 'V2', 0.15], ['Techo de Sea Slime', 'V4', 0.45], ['Uncalibrated Arête', 'V6', 0.8]];
+  const REACH = 3.3;
+  const S = { p: 0, holds: [], cur: 0, pump: 0, tries: 0, sends: 0, time: 90, cam: 0, msg: '', msgT: 0, sel: -1, fall: 0, anim: null, done: false, flashes: 0 };
+  function build(i) {
+    const hard = PROBLEMS[i][2], H = 22 + i * 4; S.holds = []; S.H = H;
+    let x = 5, y = 1.2; S.holds.push({ x, y, t: 'jug', start: true });
+    while (y < H - 2) {
+      y += rand(1.7, 2.5 + hard * 0.5); x = clamp(x + rand(-2.6, 2.6), 1.2, 8.8);
+      const r = Math.random(), n = S.holds.length, t = n % 3 === 0 ? 'jug' : r < 0.5 - hard * 0.3 ? 'jug' : r < 0.8 ? 'crimp' : 'sloper';
+      S.holds.push({ x, y: Math.min(y, H - 2), t, path: true });
+    }
+    S.holds.push({ x: clamp(x + rand(-1.5, 1.5), 1.5, 8.5), y: H - 0.6, t: 'jug', top: true });
+    // foot chips and tempting holds that lead nowhere
+    for (let k = 0; k < 14 + i * 4; k++) { const hx = rand(0.8, 9.2), hy = rand(2, H - 3); if (S.holds.some(h => Math.hypot(h.x - hx, h.y - hy) < 1.2)) continue; S.holds.push({ x: hx, y: hy, t: Math.random() < 0.5 ? 'crimp' : 'sloper' }); }
+    S.cur = 0; S.pump = 0; S.cam = 0; S.sel = -1; S.anim = null;
+  }
+  const cost = h => ({ jug: 6, crimp: 16, sloper: 12 })[h.t] * (1 + PROBLEMS[S.p][2] * 0.5);
+  const reachable = () => { const c = S.holds[S.cur]; return S.holds.map((h, i) => i).filter(i => i !== S.cur && Math.hypot(S.holds[i].x - c.x, S.holds[i].y - c.y) <= REACH && S.holds[i].y > c.y - 1.2); };
+  function say2(t, d = 1.3) { S.msg = t; S.msgT = d; }
+  function move(i) {
+    if (S.anim || S.done) return; const c = S.holds[S.cur], h = S.holds[i];
+    if (Math.hypot(h.x - c.x, h.y - c.y) > REACH) { say2('TOO FAR'); sfx('bump'); return; }
+    S.pump += cost(h) + Math.hypot(h.x - c.x, h.y - c.y) * 2; S.anim = { from: S.cur, to: i, t: 0 }; tone(500 + h.y * 12, 0.08, 'triangle', 0.06);
+  }
+  const G2 = {
+    init() { build(0); say2(`${PROBLEMS[0][0]}  ${PROBLEMS[0][1]}`, 2); },
+    tap(px, py) { if (S.fall) return; const W = mgW(), H = mgH(), u = W / 10.5; let best = -1, bd = 40; S.holds.forEach((h, i) => { const sx = (h.x + 0.25) * u, sy = H - (h.y - S.cam) * u - 20; const d = Math.hypot(sx - px, sy - py); if (d < bd) { bd = d; best = i; } }); if (best >= 0) move(best); else if (py > H - 90) this.rest(); },
+    rest() { const c = S.holds[S.cur]; if (c.t === 'jug') { S.resting = 0.25; } else say2('NO REST ON THAT'); },
+    update(dt, k) {
+      mgTick(dt); S.msgT -= dt; if (!S.done) S.time -= dt;
+      if (S.time <= 0 && !S.done) { S.done = true; finish(); return; }
+      const rs = reachable();
+      // keyboard / button play: left/right picks a hold, up goes
+      if (!S.anim && !S.fall) {
+        if ((k.left || k.right) && !S.kd) { S.kd = true; const sorted = rs.sort((a, b) => S.holds[a].x - S.holds[b].x); let ci = sorted.indexOf(S.sel); ci = ci < 0 ? 0 : (ci + (k.right ? 1 : -1) + sorted.length) % sorted.length; S.sel = sorted[ci] ?? -1; }
+        if (!k.left && !k.right) S.kd = false;
+        if (k.up && S.sel >= 0 && !S.ku) { S.ku = true; move(S.sel); S.sel = -1; }
+        if (!k.up) S.ku = false;
+      }
+      if (k.down || S.resting > 0) { S.resting = Math.max(0, (S.resting || 0) - dt); if (S.holds[S.cur].t === 'jug') S.pump = Math.max(0, S.pump - 30 * dt); }
+      else S.pump = Math.max(0, S.pump - 5 * dt);
+      if (S.anim) {
+        S.anim.t += dt * 4;
+        if (S.anim.t >= 1) {
+          S.cur = S.anim.to; S.anim = null; const h = S.holds[S.cur];
+          if (S.pump >= 100) { S.fall = 1; S.tries++; say2(['PUMPED OUT', 'OFF!', 'SEA SLIME FALL'][S.tries % 3]); sfx('bump'); }
+          else if (h.top) { S.sends++; S.done = S.p === PROBLEMS.length - 1; say2(`SENT IT!  ${PROBLEMS[S.p][1]}`, 2); sfx('ok'); S.flashes += S.tries === 0 ? 1 : 0;
+            if (S.done) mgLater(1.6, finish); else mgLater(1.5, () => { S.p++; S.tries = 0; build(S.p); say2(`${PROBLEMS[S.p][0]}  ${PROBLEMS[S.p][1]}`, 2); }); }
+        }
+      }
+      if (S.fall) { S.fall += dt; if (S.fall > 1.2) { S.fall = 0; S.cur = 0; S.pump = 0; S.cam = 0; } }
+      const c = S.holds[S.cur]; S.cam = lerp(S.cam, Math.max(0, c.y - 5), dt * 3);
+    },
+    draw(c, W, H) {
+      const u = W / 10.5, sy = y => H - (y - S.cam) * u - 20;
+      const g = c.createLinearGradient(0, 0, 0, H); g.addColorStop(0, '#b65a35'); g.addColorStop(1, '#8e3f24'); c.fillStyle = g; c.fillRect(0, 0, W, H);
+      // sandstone texture: streaks and pockets (fixed per wall height)
+      for (let i = 0; i < 70; i++) { const y = ((i * 37) % (S.H + 6)), x = (i * 53) % 10; c.fillStyle = i % 3 ? '#a44e2c66' : '#d2875a44'; c.beginPath(); c.ellipse((x + 0.3) * u, sy(y), u * (0.6 + (i % 4) * 0.3), u * 0.18, (i % 5) * 0.3, 0, 7); c.fill(); }
+      c.fillStyle = '#5a7a3a'; c.fillRect(0, sy(0), W, H); c.fillStyle = '#2b5e8e'; c.fillRect(W * 0.1, sy(0) + 2, W * 0.8, 14);   // crash pad
+      const rs = new Set(reachable());
+      S.holds.forEach((h, i) => {
+        const x = (h.x + 0.25) * u, y = sy(h.y), r = h.t === 'jug' ? 11 : h.t === 'crimp' ? 7 : 12;
+        if (rs.has(i) && !S.anim) { c.strokeStyle = i === S.sel ? '#fff' : '#ffd23f'; c.lineWidth = i === S.sel ? 4 : 2; c.beginPath(); c.arc(x, y, r + 7, 0, 7); c.stroke(); }
+        c.fillStyle = h.top ? '#ffd23f' : h.start ? '#7bd389' : h.t === 'jug' ? '#3fb27f' : h.t === 'crimp' ? '#f4f1e8' : '#9c6bd6';
+        c.beginPath(); if (h.t === 'crimp') c.roundRect(x - r * 1.5, y - r * 0.5, r * 3, r, 3); else c.ellipse(x, y, r, r * (h.t === 'sloper' ? 0.7 : 0.85), 0, 0, 7); c.fill();
+        if (h.top) { c.fillStyle = '#fff'; c.font = '800 11px sans-serif'; c.fillText('TOP', x - 11, y - 16); }
+      });
+      // Phil, hanging off his hold
+      let px, py; const a = S.anim ? S.holds[S.anim.from] : S.holds[S.cur], b = S.anim ? S.holds[S.anim.to] : a, t = S.anim ? S.anim.t : 0;
+      px = (lerp(a.x, b.x, t) + 0.25) * u; py = sy(lerp(a.y, b.y, t)) + 52 + (S.fall ? S.fall * S.fall * 300 : 0);
+      drawPhil(c, px, py, 1.25, { a1: [-10, -52], a2: [10, -52], l1: [-14, 26], l2: [12, 22] });
+      mgHud(c, W, `ALBARRACÍN · ${PROBLEMS[S.p][0]} ${PROBLEMS[S.p][1]}`, `Tap a glowing hold to reach it · rest on green jugs (▼)  ·  ${Math.ceil(S.time)}s`);
+      bar(c, 10, 62, W * 0.45, 14, S.pump / 100, S.pump > 75 ? '#e63946' : '#ffd23f', 'PUMP'); c.fillStyle = '#fff'; c.font = '700 13px sans-serif'; c.fillText(`Sent ${S.sends}/3`, W - 80, 74);
+      c.font = '600 11px sans-serif'; c.fillStyle = '#fffc'; c.fillText('green = jug  ·  white = crimp  ·  purple = sloper', 10, H - 8);
+      banner(c, W, H, S.msg, S.msgT);
+    }
+  };
+  function finish() { const pay = S.sends * 150 + S.flashes * 100; mgEnd(S.sends === 3 ? 'ALBARRACÍN CRUSHED' : 'ALBARRACÍN', `Sent ${S.sends} of 3 boulders${S.flashes ? `, ${S.flashes} flashed` : ''}. Pip says the V6 was soft.`, pay); }
+  return G2;
+}
+
+// ---------------------------------------------------------------- THE SEA: snorkelling, spot the fish, dodge the jellyfish
+function gameSea() {
+  const SPECIES = [
+    { n: 'Sardines', c: '#c9d6df', s: 0.6, school: 9, v: 2.2, pts: 10 }, { n: 'Dorada', c: '#e8c66a', s: 1.2, school: 2, v: 1.4, pts: 25 },
+    { n: 'Salema', c: '#f1d27a', s: 0.9, school: 6, v: 1.6, stripes: true, pts: 15 }, { n: 'Damselfish', c: '#1c2a4a', s: 0.6, school: 5, v: 1.8, pts: 15 },
+    { n: 'Rainbow wrasse', c: '#ff7b54', s: 0.8, school: 1, v: 2.4, pts: 40 }, { n: 'Grouper', c: '#7a5a3c', s: 2.0, school: 1, v: 0.6, pts: 80 },
+    { n: 'Octopus', c: '#c4574a', s: 1.2, school: 1, v: 0.3, octo: true, pts: 120 }, { n: 'Eagle ray', c: '#59646e', s: 2.4, school: 1, v: 1.2, ray: true, pts: 100 }
+  ];
+  const WW = 60, WH = 16;       // world size in metres: 60 wide, 16 deep
+  const S = { x: 6, y: 1, vx: 0, vy: 0, air: 1, time: 75, fish: [], jelly: [], seen: {}, snaps: 0, score: 0, msg: '', msgT: 0, sting: 0, face: 1, bubbles: [] };
+  function spawn() {
+    SPECIES.forEach((sp, si) => { const groups = sp.octo || sp.ray || sp.s > 1.8 ? 1 : 3; for (let g = 0; g < groups; g++) { const cx = rand(8, WW - 4), cy = sp.octo ? WH - 1.4 : rand(3, WH - 2.5); for (let i = 0; i < sp.school; i++) S.fish.push({ sp: si, x: cx + rand(-2, 2), y: clamp(cy + rand(-1, 1), 2.5, WH - 1), dir: Math.random() < 0.5 ? -1 : 1, ph: rand(0, 6), snapped: false, cx, cy }); } });
+    for (let i = 0; i < 9; i++) S.jelly.push({ x: rand(12, WW - 2), y: rand(3, WH - 3), ph: rand(0, 6) });
+  }
+  const say2 = (t, d = 1.2) => { S.msg = t; S.msgT = d; };
+  return {
+    init() { spawn(); say2('FIND ALL 8 KINDS OF FISH', 2); },
+    update(dt, k) {
+      mgTick(dt); S.msgT -= dt; S.time -= dt; S.sting = Math.max(0, S.sting - dt);
+      if (S.time <= 0) return finish();
+      // swim: towards your finger, or with the arrows
+      let ax = (k.right ? 1 : 0) - (k.left ? 1 : 0), ay = (k.down ? 1 : 0) - (k.up ? 1 : 0);
+      if (MG.ptr) { const u = mgH() / WH * 0.82, camX = clamp(S.x - mgW() / u / 2, 0, WW - mgW() / u); const tx = MG.ptr.x / u + camX, ty = (MG.ptr.y - 60) / u; const dx = tx - S.x, dy = ty - S.y, d = Math.hypot(dx, dy); if (d > 0.3) { ax = dx / d; ay = dy / d; } }
+      S.vx += ax * 9 * dt; S.vy += ay * 9 * dt; S.vx *= 1 - 2.2 * dt; S.vy *= 1 - 2.2 * dt;
+      if (S.y < 0.6) S.vy += 6 * dt;   // bobbing at the surface
+      S.x = clamp(S.x + S.vx * dt, 0.5, WW - 0.5); S.y = clamp(S.y + S.vy * dt, 0.2, WH - 0.6); if (Math.abs(S.vx) > 0.2) S.face = Math.sign(S.vx);
+      if (S.y < 0.7) { if (S.air < 0.99 && S.air < 0.5) say2('BIG BREATH', 0.6); S.air = Math.min(1, S.air + dt * 0.6); }
+      else { S.air -= dt / 14; if (S.air <= 0) { S.air = 0; S.vy -= 14 * dt; if (S.msgT <= 0) say2('NEED AIR!', 0.6); } }
+      if (Math.random() < dt * 3 && S.y > 0.7) S.bubbles.push({ x: S.x + S.face * 0.3, y: S.y - 0.4, t: 0 });
+      S.bubbles.forEach(b => { b.t += dt; b.y -= dt * 1.5; }); S.bubbles = S.bubbles.filter(b => b.t < 2 && b.y > 0);
+      for (const f of S.fish) {
+        const sp = SPECIES[f.sp]; f.ph += dt * 3;
+        const d = Math.hypot(f.x - S.x, f.y - S.y);
+        if (d < 3 && !sp.octo) { f.dir = Math.sign(f.x - S.x) || 1; f.x += f.dir * sp.v * 1.8 * dt; f.y += Math.sign(f.y - S.y) * dt; }   // they dart away if you rush them
+        else { f.x += f.dir * sp.v * dt; f.y += Math.sin(f.ph * 0.4) * 0.3 * dt + (f.cy - f.y) * 0.2 * dt; if (Math.abs(f.x - f.cx) > 7) f.dir = Math.sign(f.cx - f.x); }
+        f.x = clamp(f.x, 0.5, WW - 0.5); f.y = clamp(f.y, 1, WH - 0.6);
+        if (!f.snapped && d < 1.6 + sp.s * 0.6 && S.y > 0.7) {
+          f.snapped = true; S.snaps++; const nw = !S.seen[sp.n]; S.seen[sp.n] = (S.seen[sp.n] || 0) + 1; S.score += sp.pts + (nw ? 60 : 0);
+          say2(nw ? `NEW: ${sp.n.toUpperCase()}!` : sp.n, nw ? 1.4 : 0.6); tone(nw ? 1046 : 880, 0.08, 'triangle', 0.06);
+          if (Object.keys(S.seen).length === SPECIES.length) { say2('ALL 8 SPOTTED!', 2); S.score += 300; mgLater(1.5, finish); S.time = 99; }
+        }
+      }
+      for (const j of S.jelly) { j.ph += dt; j.y += Math.sin(j.ph) * 0.4 * dt; j.x += Math.cos(j.ph * 0.3) * 0.3 * dt; if (!S.sting && Math.hypot(j.x - S.x, j.y - S.y) < 0.9) { S.sting = 1.5; S.time -= 5; S.vx = -S.vx * 2; S.vy = -S.vy * 2; say2('MEDUSA! -5s'); sfx('bump'); } }
+    },
+    draw(c, W, H) {
+      const u = H / WH * 0.82, top = 60, camX = clamp(S.x - W / u / 2, 0, WW - W / u), X = x => (x - camX) * u, Y = y => top + y * u;
+      c.fillStyle = '#8fd3ff'; c.fillRect(0, 0, W, top);
+      const g = c.createLinearGradient(0, top, 0, H); g.addColorStop(0, '#2aa3d8'); g.addColorStop(0.6, '#13638f'); g.addColorStop(1, '#0a3b57'); c.fillStyle = g; c.fillRect(0, top, W, H);
+      c.globalAlpha = 0.12; c.fillStyle = '#fff'; for (let i = 0; i < 6; i++) { const x = ((i * 190 - camX * u * 0.3) % (W + 200)) - 100; c.beginPath(); c.moveTo(x, top); c.lineTo(x + 60, top); c.lineTo(x + 160, H); c.lineTo(x + 80, H); c.fill(); } c.globalAlpha = 1;
+      c.strokeStyle = '#ffffffaa'; c.lineWidth = 2; c.beginPath(); for (let x = 0; x <= W; x += 10) c.lineTo(x, top + Math.sin(x * 0.05 + MG.t * 3) * 3); c.stroke();
+      // seabed: sand, rocks, posidonia seagrass
+      c.fillStyle = '#d9c18b'; c.beginPath(); c.moveTo(0, H); for (let x = 0; x <= W; x += 20) c.lineTo(x, Y(WH - 0.6 + Math.sin((x / u + camX) * 0.5) * 0.3)); c.lineTo(W, H); c.fill();
+      for (let i = 0; i < 24; i++) { const x = X(i * 2.6 + 1); if (x < -60 || x > W + 60) continue; c.fillStyle = i % 2 ? '#5f6a5a' : '#6d6258'; c.beginPath(); c.ellipse(x, Y(WH - 0.7), u * (0.8 + (i % 3) * 0.4), u * (0.5 + (i % 2) * 0.3), 0, Math.PI, 0); c.fill(); }
+      c.strokeStyle = '#3f7a3a'; c.lineWidth = 3; for (let i = 0; i < 60; i++) { const x = X(i * 1 + 0.5); if (x < -10 || x > W + 10 || i % 3 === 0) continue; c.beginPath(); c.moveTo(x, Y(WH - 0.6)); c.quadraticCurveTo(x + Math.sin(MG.t * 2 + i) * 8, Y(WH - 1.4), x + Math.sin(MG.t * 2 + i) * 12, Y(WH - 2.2 - (i % 4) * 0.3)); c.stroke(); }
+      for (const j of S.jelly) { const x = X(j.x), y = Y(j.y); c.fillStyle = '#f5b3e0cc'; c.beginPath(); c.arc(x, y, u * 0.45, Math.PI, 0); c.fill(); c.strokeStyle = '#f5b3e099'; c.lineWidth = 2; for (let t = -2; t <= 2; t++) { c.beginPath(); c.moveTo(x + t * u * 0.15, y); c.quadraticCurveTo(x + t * u * 0.15 + Math.sin(MG.t * 3 + t) * 5, y + u * 0.4, x + t * u * 0.12, y + u * 0.9); c.stroke(); } }
+      for (const f of S.fish) {
+        const sp = SPECIES[f.sp], x = X(f.x), y = Y(f.y), L = sp.s * u * 0.55; if (x < -L * 2 || x > W + L * 2) continue;
+        c.save(); c.translate(x, y); c.scale(f.dir, 1); c.globalAlpha = f.snapped ? 0.75 : 1;
+        if (sp.octo) { c.fillStyle = sp.c; c.beginPath(); c.ellipse(0, -L * 0.4, L * 0.5, L * 0.6, 0, 0, 7); c.fill(); c.strokeStyle = sp.c; c.lineWidth = 3; for (let t = -3; t <= 3; t++) { c.beginPath(); c.moveTo(t * L * 0.12, 0); c.quadraticCurveTo(t * L * 0.3, L * 0.3, t * L * 0.35 + Math.sin(f.ph + t) * 4, L * 0.55); c.stroke(); } }
+        else if (sp.ray) { c.fillStyle = sp.c; c.beginPath(); c.moveTo(L, 0); c.quadraticCurveTo(0, -L * (0.7 + Math.sin(f.ph) * 0.2), -L * 0.6, 0); c.quadraticCurveTo(0, L * 0.3, L, 0); c.fill(); c.strokeStyle = sp.c; c.lineWidth = 2; c.beginPath(); c.moveTo(-L * 0.6, 0); c.lineTo(-L * 1.6, Math.sin(f.ph) * 4); c.stroke(); }
+        else { c.fillStyle = sp.c; c.beginPath(); c.ellipse(0, 0, L, L * 0.42, 0, 0, 7); c.fill(); c.beginPath(); c.moveTo(-L * 0.8, 0); c.lineTo(-L * 1.35, -L * 0.4 - Math.sin(f.ph) * 2); c.lineTo(-L * 1.35, L * 0.4 + Math.sin(f.ph) * 2); c.fill();
+          if (sp.stripes) { c.strokeStyle = '#e0a52a'; c.lineWidth = 1.5; for (const sy of [-0.15, 0, 0.15]) { c.beginPath(); c.moveTo(-L * 0.7, sy * L); c.lineTo(L * 0.8, sy * L); c.stroke(); } }
+          c.fillStyle = '#fff'; c.beginPath(); c.arc(L * 0.55, -L * 0.1, Math.max(1.5, L * 0.12), 0, 7); c.fill(); c.fillStyle = '#000'; c.beginPath(); c.arc(L * 0.58, -L * 0.1, Math.max(1, L * 0.06), 0, 7); c.fill(); }
+        if (f.snapped) { c.scale(f.dir, 1); c.fillStyle = '#ffd23f'; c.font = '700 10px sans-serif'; c.fillText('✓', -3, -L * 0.6); }
+        c.restore();
+      }
+      S.bubbles.forEach(b => { c.strokeStyle = '#ffffffaa'; c.lineWidth = 1.5; c.beginPath(); c.arc(X(b.x), Y(b.y), 3, 0, 7); c.stroke(); });
+      // Phil snorkelling, lying flat, fins kicking
+      c.save(); c.translate(X(S.x), Y(S.y)); c.scale(S.face, 1); c.rotate(Math.PI / 2); if (S.sting) c.globalAlpha = 0.5 + Math.sin(MG.t * 30) * 0.5;
+      drawPhil(c, 0, 0, u / 34, { helmet: false, mask: true, top: '#1d3557', a1: [-14, -56], a2: [14, -56], l1: [-6 + Math.sin(MG.t * 10) * 4, 34], l2: [6 - Math.sin(MG.t * 10) * 4, 34] });
+      c.fillStyle = '#ffd23f'; c.beginPath(); c.ellipse(-6 + Math.sin(MG.t * 10) * 4, 40, 4, 9, 0, 0, 7); c.ellipse(6 - Math.sin(MG.t * 10) * 4, 40, 4, 9, 0, 0, 7); c.fill(); c.restore();
+      mgHud(c, W, `THE SEA · spotted ${Object.keys(S.seen).length}/8 kinds`, `Swim close to fish to spot them · surface for air · avoid jellyfish  ·  ${Math.ceil(Math.max(0, S.time))}s`);
+      bar(c, 10, 62, W * 0.35, 14, S.air, S.air < 0.25 ? '#e63946' : '#7fd3ff', 'AIR');
+      c.fillStyle = '#fff'; c.font = '700 12px sans-serif'; const names = SPECIES.map(s => (S.seen[s.n] ? '✓ ' : '· ') + s.n); names.forEach((n, i) => { c.globalAlpha = S.seen[SPECIES[i].n] ? 1 : 0.55; c.fillText(n, W - 118, 92 + i * 15); }); c.globalAlpha = 1;
+      banner(c, W, H, S.msg, S.msgT);
+    }
+  };
+  function finish() { if (!MG.on) return; const kinds = Object.keys(S.seen).length, pay = Math.round(S.score * 0.6 / 5) * 5; mgEnd(kinds === 8 ? 'MARINE BIOLOGIST' : 'THE SEA', `Spotted ${S.snaps} fish, ${kinds} of 8 kinds${S.seen.Octopus ? ' — even the octopus' : ''}. Still no wetsuit.`, pay); }
+}
+
+// ---------------------------------------------------------------- MONTSERRAT: climb a conglomerate rock finger, dodge falling pebbles
+function gameMontserrat() {
+  const TOPM = 110;
+  const S = { h: 0, x: 0, vx: 0, time: 70, rocks: [], birds: [], slip: 0, msg: '', msgT: 0, reach: 0, best: 0, combo: 0, done: false };
+  const line = h => Math.sin(h * 0.09) * 0.55 + Math.sin(h * 0.031 + 1) * 0.3;   // the line of good pebbles wanders left and right
+  const say2 = (t, d = 1.2) => { S.msg = t; S.msgT = d; };
+  return {
+    init() { say2('FOLLOW THE GOOD PEBBLES TO THE TOP', 2); },
+    tap(px) { S.tapX = px; S.tapT = 0.25; },
+    update(dt, k) {
+      mgTick(dt); if (S.done) return; S.msgT -= dt; S.time -= dt; S.slip = Math.max(0, S.slip - dt);
+      if (S.time <= 0) return finish();
+      let steer = (k.right ? 1 : 0) - (k.left ? 1 : 0); if (MG.ptr) steer = clamp((MG.ptr.x - mgW() / 2) / (mgW() * 0.18), -1, 1) * (Math.abs(MG.ptr.x - mgW() / 2) > mgW() * 0.5 * (0.5 + S.x * 0.5) ? 1 : 1);
+      if (MG.ptr) { const targetX = (MG.ptr.x / mgW()) * 2 - 1; steer = clamp((targetX - S.x) * 4, -1, 1); }
+      S.vx = lerp(S.vx, steer * 1.2, dt * 6); S.x = clamp(S.x + S.vx * dt, -1, 1);
+      const climbing = k.up || !!MG.ptr || k.act;
+      const off = Math.abs(S.x - line(S.h));
+      if (climbing && !S.slip) {
+        if (off < 0.22) { S.h += dt * (3.2 + Math.min(S.combo, 6) * 0.25); S.combo += dt; }
+        else { S.h += dt * 0.8; S.combo = 0; if (off > 0.45 && Math.random() < dt * 1.4) { S.slip = 0.8; S.h = Math.max(0, S.h - 3); say2('LOOSE PEBBLE!', 0.8); sfx('bump'); } }
+      }
+      if (S.h >= TOPM) { S.h = TOPM; S.done = true; say2('SUMMIT! THE MONASTERY BELLS RING', 2.5); sfx('ok'); mgLater(2.2, finish); }
+      S.best = Math.max(S.best, S.h);
+      if (Math.random() < dt * (0.9 + S.h / 60)) S.rocks.push({ x: rand(-1, 1), y: -0.1, v: rand(0.5, 0.9), warn: 1 });
+      for (const r of S.rocks) { if (r.warn > 0) { r.warn -= dt; continue; } r.y += r.v * dt; if (!S.slip && Math.abs(r.y - 0.72) < 0.05 && Math.abs(r.x - S.x) < 0.16) { S.slip = 1; S.h = Math.max(0, S.h - 5); say2('BONK! -5m', 0.9); sfx('crash'); r.y = 2; } }
+      S.rocks = S.rocks.filter(r => r.y < 1.2);
+      if (Math.random() < dt * 0.25) S.birds.push({ x: -0.2, y: rand(0.15, 0.6), dir: 1 });
+      S.birds.forEach(b => b.x += dt * 0.35); S.birds = S.birds.filter(b => b.x < 1.3);
+    },
+    draw(c, W, H) {
+      const sky = c.createLinearGradient(0, 0, 0, H); sky.addColorStop(0, '#6bb6e8'); sky.addColorStop(1, '#cfe9f7'); c.fillStyle = sky; c.fillRect(0, 0, W, H);
+      // distant fingers, parallax
+      c.fillStyle = '#d9a59388'; for (let i = 0; i < 7; i++) { const x = (i / 6) * W, h2 = H * (0.5 + (i % 3) * 0.12), off = (S.h * 1.2) % H; c.beginPath(); c.roundRect(x - 40, H - h2 + off * 0.2, 80, h2 + 200, 40); c.fill(); }
+      // the rock finger we're on: conglomerate = blobs of pebbles
+      const rx = W * 0.12, rw = W * 0.76, pxPerM = H / 16, X = v => W / 2 + v * rw / 2;
+      c.fillStyle = '#c99282'; c.beginPath(); c.roundRect(rx, -20, rw, H + 40, S.h > TOPM - 10 ? [rw / 2, rw / 2, 0, 0] : 0); c.fill();
+      for (let i = -2; i < 20; i++) { const mH = Math.floor(S.h) + i - 4; if (mH < 0) continue; const y = H * 0.72 - (mH - S.h) * pxPerM; for (let j = 0; j < 7; j++) { const seed = Math.sin(mH * 12.9898 + j * 78.233) * 43758.5453, fr = seed - Math.floor(seed); c.fillStyle = ['#e2b3a0', '#b07d6e', '#d9a593', '#a86d5f'][j % 4]; c.beginPath(); c.ellipse(rx + fr * rw, y + (j % 3) * 6, 5 + (j % 3) * 3, 4 + (j % 2) * 2, 0, 0, 7); c.fill(); } }
+      // the good line of pebbles (bigger, chalky)
+      for (let i = -3; i < 14; i++) { const mH = Math.floor(S.h) + i; if (mH < 0 || mH > TOPM) continue; const y = H * 0.72 - (mH - S.h) * pxPerM; c.fillStyle = '#fff6ee'; c.beginPath(); c.ellipse(X(line(mH)) - 10, y, 9, 6, 0, 0, 7); c.ellipse(X(line(mH)) + 10, y - pxPerM / 2, 9, 6, 0, 0, 7); c.fill(); }
+      if (S.h > TOPM - 12) { const y = H * 0.72 - (TOPM - S.h) * pxPerM; c.fillStyle = '#f2f0ea'; c.fillRect(W * 0.3, y - 80, W * 0.4, 50); c.fillStyle = '#3a3a3a'; for (let i = 0; i < 5; i++) c.fillRect(W * 0.33 + i * W * 0.07, y - 70, 10, 18); c.fillStyle = '#c8102e'; c.fillRect(W / 2 - 2, y - 120, 4, 40); c.fillRect(W / 2, y - 120, 26, 14); }
+      for (const r of S.rocks) { const x = X(r.x); if (r.warn > 0) { c.fillStyle = `rgba(230,57,70,${0.3 + Math.sin(MG.t * 20) * 0.3})`; c.beginPath(); c.moveTo(x, 64); c.lineTo(x - 10, 80); c.lineTo(x + 10, 80); c.fill(); } else { c.fillStyle = '#7a5a4c'; c.beginPath(); c.arc(x, r.y * H, 11, 0, 7); c.fill(); } }
+      for (const b of S.birds) { c.strokeStyle = '#111'; c.lineWidth = 2.5; const x = b.x * W, y = b.y * H, f = Math.sin(MG.t * 12) * 6; c.beginPath(); c.moveTo(x - 10, y + f); c.lineTo(x, y); c.lineTo(x + 10, y + f); c.stroke(); }
+      const cl = Math.sin(S.h * 4) * 8; drawPhil(c, X(S.x), H * 0.72 + 40 + (S.slip ? Math.sin(MG.t * 40) * 4 : 0), 1.3, { a1: [-14, -50 + cl], a2: [14, -50 - cl], l1: [-12, 26 - cl], l2: [12, 26 + cl] });
+      mgHud(c, W, `MONTSERRAT · ${Math.floor(S.h)}m / ${TOPM}m`, `Hold ▲ or your finger to climb · keep on the white pebbles · dodge falling rocks  ·  ${Math.ceil(Math.max(0, S.time))}s`);
+      bar(c, 10, 62, W * 0.5, 14, S.h / TOPM, '#7bd389', 'HEIGHT'); if (S.combo > 2) { c.fillStyle = '#ffd23f'; c.font = '800 14px sans-serif'; c.fillText(`FLOWING x${Math.min(6, Math.floor(S.combo))}`, W * 0.55 + 14, 74); }
+      banner(c, W, H, S.msg, S.msgT);
+    }
+  };
+  function finish() { if (!MG.on) return; const top = S.h >= TOPM, pay = Math.round(S.best) * 3 + (top ? 300 : 0); mgEnd(top ? 'MONTSERRAT TOPPED' : 'MONTSERRAT', top ? 'Summit! Phil rang the monastery bell. Nobody asked him to.' : `Got ${Math.floor(S.best)}m up. The rock fingers win this time.`, pay); }
+}
+const DEST_GAMES = [
+  ['BOULDERING AT ALBARRACÍN', 'Three red sandstone boulders, getting harder. Tap the glowing holds to climb. Crimps and slopers pump you out fast; rest on green jugs.', gameBoulder],
+  ['SNORKELLING IN THE MED', 'Swim close to fish to spot them. 8 kinds to find, including an octopus hiding on the bottom. Come up for air, and watch out for jellyfish.', gameSea],
+  ['CLIMB MONTSERRAT', 'Climb a 110 m rock finger to the monastery. Stay on the white pebbles to go fast, and dodge the rocks falling from above.', gameMontserrat]
+];
+
+// ================================================================== BATCH C: snake run, Slime Tunnel, drive-thru, new jobs
+// ---- the snake run: a long concrete run with rollers, banks and a kicker along the south edge of town
+places.snakeStart = { x: SN.x0 - 4, z: snZ(SN.x0), label: 'the snake run' };
+places.snakeEnd = { x: SN.x1, z: snZ(SN.x1) };
+{
+  const pos = [], idx = [], across = 14, col = [], cc = new THREE.Color();
+  let n = 0;
+  for (let x = SN.x0 - 1; x <= SN.x1 + 1; x += 0.7, n++) {
+    const dz = snZ(x + 0.5) - snZ(x - 0.5), l = Math.hypot(1, dz), nx = -dz / l, nz = 1 / l;
+    for (let j = 0; j <= across; j++) { const o = (j / across * 2 - 1) * (SN.hw + 3.1), px = x + nx * o, pz = snZ(x) + nz * o; pos.push(px, snakeH(px, pz) + 0.04, pz); cc.set(Math.abs(o) < SN.hw ? '#cfcfca' : '#bdbdb8'); col.push(cc.r, cc.g, cc.b); }
+  }
+  for (let i = 0; i < n - 1; i++) for (let j = 0; j < across; j++) { const a = i * (across + 1) + j, b = a + across + 1; idx.push(a, b, a + 1, b, b + 1, a + 1); }
+  const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3)); g.setIndex(idx); g.computeVertexNormals();
+  const m = new THREE.Mesh(g, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.85, side: THREE.DoubleSide })); m.receiveShadow = true; m.castShadow = true; world.add(m);
+  // metal coping along both lips, pink start/finish arches
+  for (const sd of [-1, 1]) {
+    const pts = []; for (let x = SN.x0 + 4; x <= SN.x1 - 4; x += 1.5) { const dz = snZ(x + 0.5) - snZ(x - 0.5), l = Math.hypot(1, dz), px = x - dz / l * sd * (SN.hw + 2.2), pz = snZ(x) + sd / l * (SN.hw + 2.2); pts.push(new THREE.Vector3(px, snakeH(px, pz) + 0.08, pz)); }
+    world.add(shadowed(new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts), pts.length * 2, 0.09, 6), mat('#8a9096', { metalness: 0.7, roughness: 0.3 }))));
+  }
+  for (const [x, t] of [[SN.x0 + 1, 'SNAKE RUN'], [SN.x1 - 1, 'FINISH']]) {
+    const s = sign(t, '#ff5fa2', '#fff', 6); s.position.set(x, 5, snZ(x)); s.rotation.y = -Math.PI / 2; world.add(s);
+    for (const sd of [-1, 1]) { const p = cyl(0.15, 0.15, 5, '#ff5fa2'); p.position.set(x, 2.5, snZ(x) + sd * 5.2); world.add(p); }
+  }
+}
+// stars to grab along the run
+const starShape = (() => { const s = new THREE.Shape(); for (let i = 0; i < 10; i++) { const r = i % 2 ? 0.22 : 0.5, a = i / 10 * Math.PI * 2; i ? s.lineTo(Math.sin(a) * r, Math.cos(a) * r) : s.moveTo(0, r); } return s; })();
+const starGeo = new THREE.ExtrudeGeometry(starShape, { depth: 0.12, bevelEnabled: false }); starGeo.center();
+const starMat = mat('#ffd23f', { metalness: 0.6, roughness: 0.3, emissive: '#a07800', emissiveIntensity: 0.5 });
+const snakeStars = [];
+{
+  let k = 0;
+  for (let u = 8; u < snU[snU.length - 1] - 6; u += 9.2, k++) {
+    let x = SN.x0; while (snUat(x) < u && x < SN.x1) x += 0.5;
+    const dz = snZ(x + 0.5) - snZ(x - 0.5), l = Math.hypot(1, dz), lat = k % 4 === 1 ? 3.6 : k % 4 === 3 ? -3.6 : 0;
+    const px = x - dz / l * lat, pz = snZ(x) + lat / l, high = snRoll(u) > 0.6 && k % 2 === 0;
+    const m = new THREE.Mesh(starGeo, starMat); m.position.set(px, snakeH(px, pz) + (high ? 2.1 : 1.0), pz); m.visible = false; scene.add(m);
+    snakeStars.push({ m, got: false });
+  }
+}
+function startSnake() {
+  $('fade').style.opacity = 1; G.paused = true;
+  setTimeout(() => {
+    setRide('blades'); P.x = SN.x0 + 1; P.z = snZ(SN.x0 + 1); P.y = groundY(P.x, P.z); P.h = Math.PI / 2; P.v = 3; P.vy = 0; G.airs = 0; G.stars = 0;
+    snakeStars.forEach(s => { s.got = false; s.m.visible = true; });
+    stepDone('BLADES ON'); G.paused = false; camSnap = true; setTimeout(() => $('fade').style.opacity = 0, 150);
+  }, 500);
+}
+function snakeUpdate(dt) {
+  for (const s of snakeStars) {
+    if (!s.m.visible) continue; s.m.rotation.y += dt * 3;
+    if (!s.got && Math.hypot(s.m.position.x - P.x, s.m.position.z - P.z) < 1.5 && Math.abs(s.m.position.y - (P.y + 0.9)) < 1.2) { s.got = true; s.m.visible = false; G.stars++; tone(1100 + G.stars * 20, 0.07, 'triangle', 0.06); say(`★ ${G.stars}/${snakeStars.length}`, 0.6); }
+  }
+  if (P.x >= SN.x1 - 1) {
+    snakeStars.forEach(s => s.m.visible = false); const n = G.stars, need = Math.ceil(snakeStars.length * 0.4);
+    setRide('foot');
+    if (n < need) { failMission('NOT ENOUGH STARS', `Got ${n} of ${snakeStars.length}. Kai wants at least ${need}. Pump the rollers and jump for the high ones.`); return; }
+    G.endLine = `${n}/${snakeStars.length} stars${n === snakeStars.length ? ' — ALL OF THEM' : ''}, ${G.airs || 0} airs`; G.bonusX = n * 25 + (n === snakeStars.length ? 300 : 0); stepDone('SNAKE RUN DONE');
+  }
+}
+
+// ---- Slime Tunnel: a lit tunnel under a grassy hill on the road between the bus stop and the chippy
+const TT = { z: -90, x0: -82, x1: -38 };
+{
+  const arch = new THREE.CylinderGeometry(7.6, 7.6, TT.x1 - TT.x0, 24, 1, true, Math.PI / 2, Math.PI); arch.rotateX(Math.PI / 2); arch.rotateY(Math.PI / 2);
+  const a = new THREE.Mesh(arch, mat('#9a948c', { side: THREE.DoubleSide, roughness: 0.9 })); a.position.set((TT.x0 + TT.x1) / 2, 0, TT.z); a.castShadow = true; a.receiveShadow = true; world.add(a);
+  const hill = shadowed(new THREE.Mesh(new THREE.CylinderGeometry(9.6, 9.6, TT.x1 - TT.x0 - 2, 24, 1, false, Math.PI / 2, Math.PI), mat('#5f9b45', { flatShading: true })));
+  hill.geometry.rotateX(Math.PI / 2); hill.geometry.rotateY(Math.PI / 2); hill.position.set((TT.x0 + TT.x1) / 2, 0, TT.z); world.add(hill);
+  for (const x of [TT.x0, TT.x1]) {
+    const face = new THREE.Mesh(new THREE.RingGeometry(7.6, 10.2, 24, 1, 0, Math.PI), mat('#7d766e', { side: THREE.DoubleSide })); face.position.set(x, 0, TT.z); face.rotation.y = Math.PI / 2; world.add(face);
+    const s = sign('SLIME TUNNEL', '#2b7a3d', '#fff', 7); s.position.set(x + (x < 0 && x === TT.x0 ? -0.3 : 0.3), 9.2, TT.z); s.rotation.y = x === TT.x0 ? -Math.PI / 2 : Math.PI / 2; world.add(s);
+  }
+  for (let x = TT.x0 + 4; x < TT.x1; x += 6) { const l = box(0.4, 0.15, 1.2, mat('#fff3c4', { emissive: '#ffd27a', emissiveIntensity: 2.5 }), 0.04); l.position.set(x, 7.45, TT.z); world.add(l); }
+  for (const sd of [-1, 1]) colliders.push({ x: (TT.x0 + TT.x1) / 2, z: TT.z + sd * 7.9, hx: (TT.x1 - TT.x0) / 2, hz: 0.5 });
+  places.tunnelA = { x: TT.x0 - 6, z: TT.z }; places.tunnelB = { x: TT.x1 + 6, z: TT.z };
+}
+function inTownTunnel() { const x = P.mode === 'van' ? car.x : P.x, z = P.mode === 'van' ? car.z : P.z; return G.mode === 'town' && x > TT.x0 && x < TT.x1 && Math.abs(z - TT.z) < 7.5; }
+
+// ---- Slime Burger drive-thru: drive through the middle of the building
+const DT = { x: 120, z: -132, len: 18 };
+{
+  const g = new THREE.Group(); g.position.set(DT.x, 0, DT.z);
+  for (const sd of [-1, 1]) { g.add(at(box(DT.len, 4, 3, sd < 0 ? '#e63946' : '#f4f1e8', 0.2), 0, 2, sd * 5)); colliders.push({ x: DT.x, z: DT.z + sd * 5, hx: DT.len / 2, hz: 1.5 }); }
+  g.add(at(box(DT.len + 1, 0.5, 14, '#ffd23f', 0.15), 0, 4.25, 0));
+  const win = box(2.4, 1.3, 0.1, glass, 0.03); win.position.set(0, 1.9, 3.45); g.add(win);
+  const lane = new THREE.Mesh(new THREE.PlaneGeometry(DT.len + 10, 6), mat('#4a4e55')); lane.rotation.x = -Math.PI / 2; lane.position.set(0, 0.04, 0); g.add(lane);
+  for (let i = -3; i <= 3; i++) { const a = box(0.6, 0.03, 0.2, '#fff', 0.01); a.position.set(i * 3, 0.06, 0); g.add(a); }
+  const s = sign('SLIME BURGER DRIVE-THRU', '#e63946', '#ffd23f', 11); s.position.set(0, 5.8, 7); g.add(s);
+  const s2 = s.clone(); s2.position.z = -7; s2.rotation.y = Math.PI; g.add(s2);
+  world.add(g);
+  places.drivethru = { x: DT.x - DT.len / 2 - 6, z: DT.z, label: 'the Slime Burger drive-thru' };
+  // clear old field clutter out of the building
+  for (let i = circles.length - 1; i >= 0; i--) { const c = circles[i]; if (Math.abs(c.x - DT.x) < DT.len / 2 + 6 && Math.abs(c.z - DT.z) < 9) circles.splice(i, 1); }
+}
+function inDriveThru() { return P.mode === 'van' && Math.abs(car.x - DT.x) < 2.5 && Math.abs(car.z - DT.z) < 2.6; }
+
+// ---- a runaway dog for Mrs Pritchard's job
+const dog = new THREE.Group();
+{ const f = mat('#c98a4b'), d = mat('#3a2a1e'); dog.add(at(shadowed(new THREE.Mesh(new THREE.CapsuleGeometry(0.28, 0.7, 4, 10), f)), 0, 0.55, 0)); dog.children[0].rotation.x = Math.PI / 2;
+  dog.add(at(ball(0.24, f), 0, 0.85, 0.5)); dog.add(at(ball(0.1, d), 0, 0.8, 0.74)); for (const s of [-1, 1]) { dog.add(at(box(0.08, 0.2, 0.14, d, 0.03), s * 0.16, 1.05, 0.45)); }
+  for (const [x, z] of [[-0.15, 0.3], [0.15, 0.3], [-0.15, -0.3], [0.15, -0.3]]) dog.add(at(cyl(0.06, 0.06, 0.45, f, 6), x, 0.22, z));
+  const tail = at(cyl(0.04, 0.02, 0.4, f, 6), 0, 0.75, -0.55); tail.rotation.x = -0.8; dog.add(tail); dog.userData.tail = tail; }
+dog.visible = false; scene.add(dog);
+const DOG = { x: 0, z: 0, h: 0, v: 0, t: 0 };
+function dogUpdate(dt) {
+  const dx = DOG.x - P.x, dz = DOG.z - P.z, d = Math.hypot(dx, dz); DOG.t += dt;
+  if (d < 10) { const away = Math.atan2(dx, dz) + Math.sin(DOG.t * 1.7) * 0.9; DOG.h = away; DOG.v = lerp(DOG.v, 10.5, dt * 3); }
+  else { DOG.h += Math.sin(DOG.t * 0.9) * dt; DOG.v = lerp(DOG.v, d > 30 ? 0 : 3, dt * 2); }
+  DOG.x += Math.sin(DOG.h) * DOG.v * dt; DOG.z += Math.cos(DOG.h) * DOG.v * dt;
+  collide(DOG, 0.5, () => { DOG.h += Math.PI * 0.6; }, true); DOG.x = clamp(DOG.x, -165, 165); DOG.z = clamp(DOG.z, -165, 165);
+  dog.position.set(DOG.x, 0, DOG.z); dog.rotation.y = DOG.h; dog.userData.tail.rotation.z = Math.sin(DOG.t * 20) * 0.5;
+  if (d < 1.7 && P.mode === 'foot') { dog.visible = false; stepDone('GOT BISCUIT'); }
+}
+
+// ---- new people and jobs
+function freeSpot(x, z) { [x, z] = cardSpot(x, z); for (let k = 0; k < 6; k++) for (const c of circles) { const d = Math.hypot(x - c.x, z - c.z); if (d < c.r + 1.2) { const a = Math.atan2(x - c.x, z - c.z); x = c.x + Math.sin(a) * (c.r + 1.5); z = c.z + Math.cos(a) * (c.r + 1.5); } } return [x, z]; }
+npc('rosa', 'Rosa', { hair: '#2b1b12', longHair: true, top: '#e63946', legs: '#222', skin: '#d8a27a' }, ...freeSpot(DT.x - DT.len / 2 - 3, DT.z + 7.5), Math.PI / 2);
+npc('jonno', 'Jonno', { hair: '#e9c46a', top: '#111', legs: '#3a5a8c', helmet: '#e63946' }, ...freeSpot(RAMPS[0].x + 7.6, RAMPS[0].z - 8), -Math.PI / 2);
+npc('pritchard', 'Mrs Pritchard', { hair: '#d9d9d9', top: '#7b2cbf', sleeves: true, legs: '#444' }, ...freeSpot(-8, 20), Math.PI);
+npc('dee', 'Dee', { hair: '#111', top: '#2a9d8f', legs: '#222', skin: '#8d5a3b' }, ...freeSpot(TT.x1 + 10, TT.z + 8.5), -Math.PI / 2);
+Object.assign(GIVER, { rosa: 'burger', jonno: 'stunt', pritchard: 'dog', dee: 'tunnelrun' });
+Object.assign(WHERE, { rosa: 'the Slime Burger drive-thru', jonno: 'the stunt ramp', pritchard: 'the town square', dee: 'the Slime Tunnel' });
+places.burgerDrops = [[-130, 40], [40, 130], [-40, -130]].map(([x, z]) => cardSpot(x, z));
+places.tunnelRun = [[TT.x1 + 6, TT.z], [TT.x0 - 6, TT.z], [-90, -140], [30, -140], [30, -90], [TT.x1 + 6, TT.z], [TT.x0 - 6, TT.z]];
+Object.assign(MISSIONS, {
+  skate: { name: 'THE SNAKE RUN', giver: 'kai', lines: ['Kai: They’ve built a snake run on the south edge of town!', 'Kai: Rollers, banks, a spine. Grab the stars — some are up the banks, the high ones need a jump.'],
+    steps: [
+      { t: 'drive', to: 'snakeStart', text: 'Drive to the new snake run (south edge of town)', time: 80, r: 8 },
+      { t: 'walk', to: 'snakeStart', text: 'Get out and put your blades on at the start (E)', use: true, time: 30 },
+      { t: 'snake', text: 'Skate to the end grabbing stars. Hold ▲ to push, J to jump', time: 80 }],
+    end: ['SNAKE RUN SHREDDED', 'Kai is mildly impressed.'] },
+  burger: { name: 'BURGER DASH', giver: 'rosa', lines: ['Rosa: Three orders, three addresses, all going cold.', 'Rosa: Drive through the middle of the shop to pick them up. Slowly!'],
+    steps: [
+      { t: 'van', text: 'Get in the van' },
+      { t: 'drivethru', text: 'Drive slowly through the middle of the drive-thru', time: 45 },
+      { t: 'vcps', list: 'burgerDrops', text: 'Deliver to all three houses. Bumps squash the burgers!', time: 110, cargo: 'BURGER SQUASHED' }],
+    end: ['BURGERS DELIVERED', 'One of them was for Phil. He ate it at the lights.'] },
+  stunt: { name: 'STUNT SHOW', giver: 'jonno', lines: ['Jonno: I need footage for the channel.', 'Jonno: Three stunt jumps off the yellow ramps. Any ramps. Go!'],
+    steps: [{ t: 'van', text: 'Get in the van' }, { t: 'stunts', n: 3, text: 'Hit 3 stunt jumps off the yellow ramps', time: 75 }],
+    end: ['THAT’S A WRAP', '12 views. Jonno’s mum liked it.'] },
+  dog: { name: 'CATCH BISCUIT', giver: 'pritchard', lines: ['Mrs Pritchard: Biscuit’s slipped his lead again!', 'Mrs Pritchard: Catch him on foot, love. He runs if you get close, so sprint (B).'],
+    steps: [
+      { t: 'catch', text: 'Catch Biscuit on foot. Sprint with B when you get close', time: 75, start() { const a = rand(0, 6); DOG.x = NPCS.pritchard.x + Math.cos(a) * 25; DOG.z = NPCS.pritchard.z + Math.sin(a) * 25; DOG.v = 0; dog.visible = true; if (P.mode === 'van') getOut(); } },
+      { t: 'walk', to: 'pritchardHome', text: 'Take Biscuit back to Mrs Pritchard', time: 60 }],
+    end: ['BISCUIT RETURNED', 'Covered in mud. So is Phil.'] },
+  tunnelrun: { name: 'TUNNEL TIME TRIAL', giver: 'dee', lines: ['Dee: Bet you can’t do my tunnel loop in time.', 'Dee: Through the tunnel, round the bottom of town and back through. Twice through the tunnel.'],
+    steps: [{ t: 'van', text: 'Get in the van' }, { t: 'vcps', list: 'tunnelRun', text: 'Follow the flags through the Slime Tunnel and back', time: 60 }],
+    end: ['RECORD TIME', 'Dee says her nan’s faster.'] }
+});
+places.pritchardHome = { x: NPCS.pritchard.x, z: NPCS.pritchard.z + 2 };
 
 const hadSave = loadGame(); applyPaint(); makeCards(); equipVehicle();
 resetVan(); showGivers();
