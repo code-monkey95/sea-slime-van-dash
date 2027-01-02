@@ -662,21 +662,19 @@ function bikeGround(x, z) {
 const SN = { x0: -146, x1: 146, hw: 2.6, bank: 1.7 };
 const snZ = x => -180 + 7 * Math.sin(x * 0.045) + 3 * Math.sin(x * 0.11 + 1);
 const snU = []; { let u = 0, px = SN.x0; for (let x = SN.x0; x <= SN.x1 + 0.01; x += 0.5) { u += Math.hypot(x - px, snZ(x) - snZ(px)); px = x; snU.push(u); } }
-const snUat = x => snU[clamp(Math.round((x - SN.x0) / 0.5), 0, snU.length - 1)];
+const snUat = x => { const f = clamp((x - SN.x0) / 0.5, 0, snU.length - 1.001), i = Math.floor(f); return lerp(snU[i], snU[i + 1], f - i); };   // smooth, so the surface has no little steps
 function snRoll(u) {
-  let y = 0;
-  if (u > 14 && u < 64) y += 0.75 * Math.sin((u - 14) / 7 * Math.PI) ** 2;          // rollers
-  if (u > 74 && u < 80) y += 1.5 * (u - 74) / 6;                                      // kicker up...
-  if (u >= 80 && u < 82) y += 1.5 * (1 - (u - 80) / 2) * 0;                           // ...then it drops away
-  if (u > 95 && u < 158) y += 0.95 * Math.sin((u - 95) / 9 * Math.PI) ** 2;          // bigger rollers
-  if (u > 172 && u < 196) y += 1.7 * Math.sin((u - 172) / 24 * Math.PI);             // the spine
-  if (u > 212 && u < 272) y += 0.8 * Math.sin((u - 212) / 7.5 * Math.PI) ** 2;       // rollers to the finish
-  return y;
+  // starts up on a drop-in and drops 5 m over the whole run, with long smooth swells on top, a big spine and a fade out at the end
+  const L = snU[snU.length - 1] || 300, fade = smooth(0, 10, u) * smooth(L, L - 25, u);
+  let y = 5 * (1 - u / L);
+  y += fade * 0.85 * Math.sin(u / 16 * Math.PI * 2);
+  if (u > 150 && u < 180) y += 1.6 * Math.sin((u - 150) / 30 * Math.PI);
+  return Math.max(0, y);
 }
 function snakeIn(x, z) { return x > SN.x0 - 2 && x < SN.x1 + 2 && Math.abs(z - snZ(x)) < 7; }
 function snakeH(x, z) {
   const xs = clamp(x, SN.x0, SN.x1), dz = (snZ(xs + 0.5) - snZ(xs - 0.5)), lat = Math.abs(z - snZ(xs)) / Math.hypot(1, dz);
-  const ends = smooth(SN.x0, SN.x0 + 6, x) * smooth(SN.x1, SN.x1 - 6, x), base = snRoll(snUat(xs)) * ends;
+  const ends = smooth(SN.x1 + 1, SN.x1 - 4, x), base = snRoll(snUat(xs));
   if (lat <= SN.hw) return base;
   if (lat <= SN.hw + 2) return base + (SN.bank + 0.2) * smooth(SN.hw, SN.hw + 2, lat) * ends;   // banked sides
   if (lat <= SN.hw + 2.5) return (base + SN.bank + 0.2) * ends;                                   // the lip
@@ -1196,9 +1194,10 @@ function moveFoot(dt) {
     if (onGround) {
       const offT = k === 'bike' && (dhNear(P.x, P.z)?.d ?? 99) > DH.hw + 0.8;
       P.v += -18 * slope * dt;
-      if (keys.gas && P.v < top) P.v += 7 * dt;
+      const onSnake = k === 'blades' && snakeIn(P.x, P.z);
+      if (keys.gas && P.v < top + (onSnake ? 5 : 0)) P.v += (onSnake ? 10 : 7) * dt;
       if (keys.brake) P.v -= Math.sign(P.v) * Math.min(Math.abs(P.v), 12 * dt);
-      P.v -= P.v * (k === 'bike' ? (offT ? 1.6 : hasGear('bike') ? 0.22 : 0.3) : 0.12) * dt;
+      P.v -= P.v * (k === 'bike' ? (offT ? 1.6 : hasGear('bike') ? 0.22 : 0.3) : onSnake ? 0.05 : 0.12) * dt;
       if (offT && G.msgT <= 0 && P.v > 3) say('OFF THE TRAIL', 0.6);
       // rolled back down the wall: turn round so you keep going forwards
       if (P.v < -0.5) { P.h += Math.PI; P.v = -P.v; }
@@ -1218,7 +1217,8 @@ function moveFoot(dt) {
     if (onGround) {
       // follow the ground; going up fast and the ground flattens or drops away (bowl lip, kicker) = you fly
       const rise = (gy - gy0) / dt;
-      if ((P.lastRise || 0) > 1.5 && rise < P.lastRise * 0.5) P.vy = Math.min(P.lastRise * 1.15, 10);
+      const liftoff = k === 'blades' && snakeIn(P.x, P.z) ? 99 : 1.5;   // the snake run keeps you glued to it: jump with J
+      if ((P.lastRise || 0) > liftoff && rise < P.lastRise * 0.5) P.vy = Math.min(P.lastRise * 1.15, 10);
       else if (rise < -9 && (P.lastRise || 0) > -4) P.vy = Math.max(0, P.lastRise || 0);   // ground drops away under you (a drop): fly off it
       else P.vy = rise + 20 * dt;
       P.lastRise = rise;
@@ -1227,6 +1227,7 @@ function moveFoot(dt) {
   }
   if ((k === 'foot' || k === 'blades') && keys.hand && onGround) { P.vy = k === 'blades' ? 7 : 6.5; }
   P.vy -= 20 * dt; P.y = Math.max(gy, P.y + P.vy * dt);
+  if (k === 'blades' && snakeIn(P.x, P.z) && P.y - gy < 0.35 && P.vy < 2.5) { P.y = gy; P.vy = 0; }   // glide over the swells, don't float off them
   if (P.y > gy + 0.6) P.air = true;
   if (P.y === gy) { if (P.air && (k === 'blades' || k === 'bike') && (G.mission?.giver === 'kai' || G.mission?.giver === 'sue')) { G.airs = (G.airs || 0) + 1; say((k === 'bike' ? ['SENT IT', 'BIG AIR', 'WHIP IT', 'STOMPED', 'NOT BAD FOR A SEA SLIME'] : ['NICE AIR', 'SENT IT', 'NOT BAD FOR A SEA SLIME', 'STOMPED'])[G.airs % (k === 'bike' ? 5 : 4)], 1); sfx('ok'); } P.air = false; P.vy = 0; }
 }
@@ -1356,7 +1357,7 @@ const roadKinds = {
 const PICK = ['sheep', 'car', 'car', 'cone', 'oil', 'coffee', 'bag', 'sheep', 'cone'];
 function startRoad() {
   const where = ['ALBARRACÍN', 'THE SEA', 'MONTSERRAT'][G.leg % 3];
-  showChoice('ROAD TRIP TO ' + where, 'Big Dave’s heading the same way in his Sprinter. Race him there for £400, or just cruise?', [['Race Dave', () => beginRoad(true)], ['Cruise', () => beginRoad(false)]]);
+  showChoice('ROAD TRIP TO ' + where, 'Big Bobby’s heading the same way in his Sprinter. Race him there for £400, or just cruise?', [['Race Bobby', () => beginRoad(true)], ['Cruise', () => beginRoad(false)]]);
 }
 function beginRoad(race) {
   if (P.mode !== 'van') { setRide('foot'); getIn(); }
@@ -1401,7 +1402,7 @@ function roadUpdate(dt) {
 }
 function arriveDest() {
   G.mode = 'arrive'; jingle('arrive'); G.cash += 500; G.arriveT = 0; hemi.intensity = 1.1; sun.intensity = 2.6;
-  const raceLine = RACE.on ? (RACE.won ? '  You beat Big Dave! +£400' : '  Big Dave beat you there.') : ''; if (RACE.on && RACE.won) G.cash += 400; RACE.on = false; rival.visible = false;
+  const raceLine = RACE.on ? (RACE.won ? '  You beat Big Bobby! +£400' : '  Big Bobby beat you there.') : ''; if (RACE.on && RACE.won) G.cash += 400; RACE.on = false; rival.visible = false;
   keys.gas = false;
   const d = dests[G.leg].userData;
   const dg = DEST_GAMES[G.leg % 3];
@@ -1898,9 +1899,34 @@ function paintUpdate(dt) {
     sfx('ok'); say('PAINT JOB -£100 — COPS LOST', 2.2); saveGame();
   }
 }
+// ---- police radar: where the cop is, and how close you are to losing them
+const chaseC = document.createElement('canvas'); chaseC.id = 'chase'; chaseC.width = 200; chaseC.height = 236; document.body.appendChild(chaseC);
+const cx2 = chaseC.getContext('2d');
+function chaseHud() {
+  const show = G.mode === 'town' && (G.heat > 0 || cop.on) && !MG.on;
+  chaseC.style.display = show ? 'block' : 'none'; if (!show) return;
+  const c = cx2, R = 80, CX = 100, CY = 100, inVan = P.mode === 'van', px = inVan ? car.x : P.x, pz = inVan ? car.z : P.z, h = inVan ? car.h : P.h;
+  const d = cop.on ? Math.hypot(cop.x - px, cop.z - pz) : 999, seen = d < 60, frac = seen ? 0 : clamp(G.heatT / 8, 0, 1);
+  c.clearRect(0, 0, 200, 236);
+  c.fillStyle = seen ? 'rgba(120,10,20,0.55)' : 'rgba(10,30,20,0.55)'; c.beginPath(); c.arc(CX, CY, R, 0, 7); c.fill();
+  c.strokeStyle = '#ffffff55'; c.lineWidth = 2; c.setLineDash([6, 6]); c.beginPath(); c.arc(CX, CY, R * 0.6, 0, 7); c.stroke(); c.setLineDash([]);   // 60 m: inside this they can see you
+  // escape progress round the edge
+  c.strokeStyle = '#ffffff33'; c.lineWidth = 10; c.beginPath(); c.arc(CX, CY, R + 8, 0, 7); c.stroke();
+  if (frac > 0) { c.strokeStyle = '#7bd389'; c.beginPath(); c.arc(CX, CY, R + 8, -Math.PI / 2, -Math.PI / 2 + frac * Math.PI * 2); c.stroke(); }
+  // you, pointing up
+  c.fillStyle = '#ffd23f'; c.beginPath(); c.moveTo(CX, CY - 10); c.lineTo(CX - 7, CY + 7); c.lineTo(CX + 7, CY + 7); c.fill();
+  if (cop.on) {
+    const dx = cop.x - px, dz = cop.z - pz, f = dx * Math.sin(h) + dz * Math.cos(h), r = -dx * Math.cos(h) + dz * Math.sin(h), sc = (R * 0.6) / 60;
+    let sx = r * sc, sy = -f * sc; const m = Math.hypot(sx, sy); if (m > R - 6) { sx *= (R - 6) / m; sy *= (R - 6) / m; }
+    const blink = Math.sin(performance.now() / 90) > 0; c.fillStyle = blink ? '#ff3b3b' : '#3b7bff'; c.beginPath(); c.arc(CX + sx, CY + sy, 8, 0, 7); c.fill(); c.strokeStyle = '#fff'; c.lineWidth = 2; c.stroke();
+  }
+  c.textAlign = 'center'; c.font = '800 20px system-ui,sans-serif'; c.fillStyle = seen ? '#ff6b6b' : '#7bd389';
+  c.fillText(seen ? 'SPOTTED!' : cop.on ? 'LOSING THEM' : 'HIDING', CX, 212);
+  c.font = '700 15px system-ui,sans-serif'; c.fillStyle = '#fff'; c.fillText(seen ? `${Math.round(d)} m behind` : `${G.heat}★ · ${Math.round(frac * 100)}% to next star off`, CX, 231);
+}
 function extrasUpdate(dt) {
   const px = P.mode === 'van' ? car.x : P.x, pz = P.mode === 'van' ? car.z : P.z;
-  smashUpdate(dt, px, pz); puffUpdate(dt); cardsUpdate(dt, px, pz, P.y); paintUpdate(dt); hrMeter();
+  smashUpdate(dt, px, pz); puffUpdate(dt); cardsUpdate(dt, px, pz, P.y); chaseHud(); paintUpdate(dt); hrMeter();
   $('cards').textContent = `🃏 ${X.cards.size}/7   ⤴ ${X.stunts.size}/${RAMPS.length}`;
   X.saveT += dt; if (X.saveT > 15) { X.saveT = 0; saveGame(); }
 }
@@ -2063,9 +2089,9 @@ function nearShop() {
   return false;
 }
 
-// ---- road race against Big Dave
+// ---- road race against Big Bobby
 const rival = makeCar('#f4f1e8'); rival.scale.set(1.08, 1.25, 1.2); rival.visible = false; scene.add(rival);
-{ const s = sign('BIG DAVE', '#e63946', '#fff', 2.2); s.position.set(0, 2.55, 0); s.rotation.y = Math.PI; rival.add(s); }
+{ const s = sign('BIG BOBBY', '#e63946', '#fff', 2.6); s.position.set(0, 2.55, 0); s.rotation.y = Math.PI; rival.add(s); }
 const RACE = { on: false, z: 0, v: 0, lane: 4, won: null };
 function raceUpdate(dt) {
   if (!RACE.on) return;
@@ -2073,10 +2099,10 @@ function raceUpdate(dt) {
   RACE.v = lerp(RACE.v, base + (gap < -60 ? 10 : gap > 120 ? -8 : 0), dt * 0.8);
   RACE.z += RACE.v * dt; if (RACE.z > HWL + 5) RACE.z = HWL + 5;
   const x = hwX(RACE.z) + RACE.lane; rival.position.set(x, 0, RACE.z); rival.rotation.y = Math.atan2(hwX(RACE.z + 1) - hwX(RACE.z - 1), 2);
-  if (RACE.z >= HWL && RACE.won === null) { RACE.won = false; say('BIG DAVE GOT THERE FIRST', 2); }
+  if (RACE.z >= HWL && RACE.won === null) { RACE.won = false; say('BIG BOBBY GOT THERE FIRST', 2); }
   if (Math.hypot(car.x - x, car.z - RACE.z) < 3 && !RACE.cd) { RACE.cd = 1; car.vx *= 0.6; car.vz *= 0.6; sfx('crash'); say('RUBBING IS RACING', 1); }
   if (RACE.cd) { RACE.cd -= dt; if (RACE.cd < 0) RACE.cd = 0; }
-  $('sub').textContent += gap > 0 ? `  ·  Dave +${Math.round(gap)}m` : `  ·  you lead by ${Math.round(-gap)}m`;
+  $('sub').textContent += gap > 0 ? `  ·  Bobby +${Math.round(gap)}m` : `  ·  you lead by ${Math.round(-gap)}m`;
 }
 
 // ---- Pyrenees tunnel on the road to Spain
@@ -2084,9 +2110,9 @@ const TUN = { z0: 1050, z1: 1420 };
 {
   const segs = [], st = 6, arch = new THREE.CylinderGeometry(11, 11, st + 0.2, 20, 1, true, Math.PI / 2, Math.PI);
   arch.rotateX(Math.PI / 2);   // axis along the road, open half facing up
-  const am = mat('#6d6a66', { side: THREE.DoubleSide, roughness: 0.9 });
-  for (let z = TUN.z0; z < TUN.z1; z += st) { const m = new THREE.Mesh(arch, am); m.position.set(hwX(z + st / 2), 0, z + st / 2); m.rotation.y = Math.atan2(hwX(z + st) - hwX(z), st); m.castShadow = true; hw.add(m); segs.push(m); }
-  for (let z = TUN.z0 + 6; z < TUN.z1; z += 14) { const l = box(1.2, 0.2, 0.4, mat('#fff3c4', { emissive: '#ffd27a', emissiveIntensity: 2 }), 0.05); l.position.set(hwX(z), 10.6, z); hw.add(l); }
+  const am = mat('#b7b2aa', { side: THREE.DoubleSide, roughness: 0.9, emissive: '#3a352c', emissiveIntensity: 0.6 });
+  for (let z = TUN.z0; z < TUN.z1; z += st) { const m = new THREE.Mesh(arch, am); m.position.set(hwX(z + st / 2), 0, z + st / 2); m.rotation.y = Math.atan2(hwX(z + st) - hwX(z), st); m.castShadow = false; hw.add(m); segs.push(m); }
+  for (let z = TUN.z0 + 4; z < TUN.z1; z += 8) { const l = box(1.2, 0.2, 0.4, mat('#fff3c4', { emissive: '#ffd27a', emissiveIntensity: 2 }), 0.05); l.position.set(hwX(z), 10.6, z); hw.add(l); }
   // the mountain the tunnel goes through, and the portals
   for (let z = TUN.z0 + 18; z < TUN.z1 - 18; z += 26) { const rr = rand(34, 46), r = shadowed(new THREE.Mesh(new THREE.IcosahedronGeometry(rr, 1), mat(['#8a8f9a', '#7d828c', '#9a9ea6'][Math.floor(rand(0, 3))], { flatShading: true }))); r.scale.set(1, 0.6, 0.55); r.position.set(hwX(z) + rand(-8, 8), 10.5 + rr * 0.6, z); hw.add(r); }
   for (const [z, txt, rot] of [[TUN.z0, 'TÚNEL DE BIELSA', Math.PI], [TUN.z1, 'ESPAÑA', Math.PI]]) {
@@ -2098,7 +2124,7 @@ const TUN = { z0: 1050, z1: 1420 };
 const hemi = scene.children.find(o => o.isHemisphereLight);
 function tunnelLight(dt) {
   const inT = G.mode === 'road' && car.z > TUN.z0 + 8 && car.z < TUN.z1 - 8;
-  hemi.intensity = lerp(hemi.intensity, inT ? 0.35 : 1.1, dt * 3); sun.intensity = lerp(sun.intensity, inT ? 0.4 : 2.6, dt * 3);
+  hemi.intensity = lerp(hemi.intensity, inT ? 0.85 : 1.1, dt * 3); sun.intensity = lerp(sun.intensity, inT ? 1.6 : 2.6, dt * 3);
   if (inT && !TUN.said) { TUN.said = true; say('PYRENEES TUNNEL', 1.5); }
   if (!inT) TUN.said = car.z > TUN.z1;
 }
@@ -2154,84 +2180,62 @@ function drawPhil(c, x, y, s, pose = {}) {
 
 // ---------------------------------------------------------------- ALBARRACÍN: bouldering on the red sandstone
 function gameBoulder() {
-  const PROBLEMS = [['Warm-up', 'V2', 0.15], ['Techo de Sea Slime', 'V4', 0.45], ['Uncalibrated Arête', 'V6', 0.8]];
-  const REACH = 3.3;
-  const S = { p: 0, holds: [], cur: 0, pump: 0, tries: 0, sends: 0, time: 90, cam: 0, msg: '', msgT: 0, sel: -1, fall: 0, anim: null, done: false, flashes: 0 };
-  function build(i) {
-    const hard = PROBLEMS[i][2], H = 22 + i * 4; S.holds = []; S.H = H;
-    let x = 5, y = 1.2; S.holds.push({ x, y, t: 'jug', start: true });
-    while (y < H - 2) {
-      y += rand(1.7, 2.5 + hard * 0.5); x = clamp(x + rand(-2.6, 2.6), 1.2, 8.8);
-      const r = Math.random(), n = S.holds.length, t = n % 3 === 0 ? 'jug' : r < 0.5 - hard * 0.3 ? 'jug' : r < 0.8 ? 'crimp' : 'sloper';
-      S.holds.push({ x, y: Math.min(y, H - 2), t, path: true });
-    }
-    S.holds.push({ x: clamp(x + rand(-1.5, 1.5), 1.5, 8.5), y: H - 0.6, t: 'jug', top: true });
-    // foot chips and tempting holds that lead nowhere
-    for (let k = 0; k < 14 + i * 4; k++) { const hx = rand(0.8, 9.2), hy = rand(2, H - 3); if (S.holds.some(h => Math.hypot(h.x - hx, h.y - hy) < 1.2)) continue; S.holds.push({ x: hx, y: hy, t: Math.random() < 0.5 ? 'crimp' : 'sloper' }); }
-    S.cur = 0; S.pump = 0; S.cam = 0; S.sel = -1; S.anim = null;
+  // simple version: the next hold glows — tap it (or press the arrow towards it) before your grip runs out
+  const PROBLEMS = [['Warm-up', 'V2', 9, 11], ['Techo de Sea Slime', 'V4', 13, 15], ['Uncalibrated Arête', 'V6', 17, 20]];   // name, grade, moves, grip drain per second
+  const S = { p: 0, route: [], deco: [], i: 0, grip: 1, falls: 0, sends: 0, flashes: 0, time: 75, cam: 0, msg: '', msgT: 0, anim: 0, fall: 0, done: false };
+  function build(p) {
+    const moves = PROBLEMS[p][2]; S.route = [{ x: 5, y: 1.2 }]; let x = 5, y = 1.2;
+    for (let k = 0; k < moves; k++) { const d = Math.random() < 0.34 ? 0 : Math.random() < 0.5 ? -1 : 1; x = clamp(x + d * rand(1.8, 2.6), 1.5, 8.5); y += rand(1.5, 2.1); S.route.push({ x, y, dir: 0 }); }
+    S.route.forEach((h, k) => { if (k) { const dx = h.x - S.route[k - 1].x; h.dir = dx < -0.8 ? -1 : dx > 0.8 ? 1 : 0; } h.t = k === S.route.length - 1 ? 'top' : ['jug', 'crimp', 'sloper'][k % 3]; });
+    S.deco = []; for (let k = 0; k < 18; k++) S.deco.push({ x: rand(0.8, 9.2), y: rand(1, y), t: ['crimp', 'sloper', 'jug'][k % 3] });
+    S.i = 0; S.grip = 1; S.cam = 0; S.H = y + 2;
   }
-  const cost = h => ({ jug: 6, crimp: 16, sloper: 12 })[h.t] * (1 + PROBLEMS[S.p][2] * 0.5);
-  const reachable = () => { const c = S.holds[S.cur]; return S.holds.map((h, i) => i).filter(i => i !== S.cur && Math.hypot(S.holds[i].x - c.x, S.holds[i].y - c.y) <= REACH && S.holds[i].y > c.y - 1.2); };
-  function say2(t, d = 1.3) { S.msg = t; S.msgT = d; }
-  function move(i) {
-    if (S.anim || S.done) return; const c = S.holds[S.cur], h = S.holds[i];
-    if (Math.hypot(h.x - c.x, h.y - c.y) > REACH) { say2('TOO FAR'); sfx('bump'); return; }
-    S.pump += cost(h) + Math.hypot(h.x - c.x, h.y - c.y) * 2; S.anim = { from: S.cur, to: i, t: 0 }; tone(500 + h.y * 12, 0.08, 'triangle', 0.06);
+  const say2 = (t, d = 1.2) => { S.msg = t; S.msgT = d; };
+  function go(dir) {
+    if (S.anim || S.fall || S.done) return; const nx = S.route[S.i + 1]; if (!nx) return;
+    if (dir !== nx.dir) { S.grip -= 0.25; say2('WRONG HOLD', 0.6); sfx('bump'); return; }
+    S.anim = 0.001; tone(520 + S.i * 30, 0.07, 'triangle', 0.06);
   }
   const G2 = {
     init() { build(0); say2(`${PROBLEMS[0][0]}  ${PROBLEMS[0][1]}`, 2); },
-    tap(px, py) { if (S.fall) return; const W = mgW(), H = mgH(), u = W / 10.5; let best = -1, bd = 40; S.holds.forEach((h, i) => { const sx = (h.x + 0.25) * u, sy = H - (h.y - S.cam) * u - 20; const d = Math.hypot(sx - px, sy - py); if (d < bd) { bd = d; best = i; } }); if (best >= 0) move(best); else if (py > H - 90) this.rest(); },
-    rest() { const c = S.holds[S.cur]; if (c.t === 'jug') { S.resting = 0.25; } else say2('NO REST ON THAT'); },
+    tap(px, py) {
+      const W = mgW(), H = mgH(), u = W / 10.5, nx = S.route[S.i + 1]; if (!nx) return;
+      const hx = (nx.x + 0.25) * u, hy = H - (nx.y - S.cam) * u - 20;
+      if (Math.hypot(hx - px, hy - py) < 55) return go(nx.dir);
+      go(px < W / 3 ? -1 : px > W * 2 / 3 ? 1 : 0);   // or tap the left / middle / right of the screen
+    },
     update(dt, k) {
-      mgTick(dt); S.msgT -= dt; if (!S.done) S.time -= dt;
-      if (S.time <= 0 && !S.done) { S.done = true; finish(); return; }
-      const rs = reachable();
-      // keyboard / button play: left/right picks a hold, up goes
-      if (!S.anim && !S.fall) {
-        if ((k.left || k.right) && !S.kd) { S.kd = true; const sorted = rs.sort((a, b) => S.holds[a].x - S.holds[b].x); let ci = sorted.indexOf(S.sel); ci = ci < 0 ? 0 : (ci + (k.right ? 1 : -1) + sorted.length) % sorted.length; S.sel = sorted[ci] ?? -1; }
-        if (!k.left && !k.right) S.kd = false;
-        if (k.up && S.sel >= 0 && !S.ku) { S.ku = true; move(S.sel); S.sel = -1; }
-        if (!k.up) S.ku = false;
-      }
-      if (k.down || S.resting > 0) { S.resting = Math.max(0, (S.resting || 0) - dt); if (S.holds[S.cur].t === 'jug') S.pump = Math.max(0, S.pump - 30 * dt); }
-      else S.pump = Math.max(0, S.pump - 5 * dt);
-      if (S.anim) {
-        S.anim.t += dt * 4;
-        if (S.anim.t >= 1) {
-          S.cur = S.anim.to; S.anim = null; const h = S.holds[S.cur];
-          if (S.pump >= 100) { S.fall = 1; S.tries++; say2(['PUMPED OUT', 'OFF!', 'SEA SLIME FALL'][S.tries % 3]); sfx('bump'); }
-          else if (h.top) { S.sends++; S.done = S.p === PROBLEMS.length - 1; say2(`SENT IT!  ${PROBLEMS[S.p][1]}`, 2); sfx('ok'); S.flashes += S.tries === 0 ? 1 : 0;
-            if (S.done) mgLater(1.6, finish); else mgLater(1.5, () => { S.p++; S.tries = 0; build(S.p); say2(`${PROBLEMS[S.p][0]}  ${PROBLEMS[S.p][1]}`, 2); }); }
-        }
-      }
-      if (S.fall) { S.fall += dt; if (S.fall > 1.2) { S.fall = 0; S.cur = 0; S.pump = 0; S.cam = 0; } }
-      const c = S.holds[S.cur]; S.cam = lerp(S.cam, Math.max(0, c.y - 5), dt * 3);
+      mgTick(dt); S.msgT -= dt; if (S.done) return; S.time -= dt;
+      if (S.time <= 0) { S.done = true; return finish(); }
+      if (k.left && !S.kd) go(-1); if (k.right && !S.kd) go(1); if (k.up && !S.kd) go(0); S.kd = k.left || k.right || k.up;
+      if (S.anim) { S.anim += dt * 6; if (S.anim >= 1) { S.anim = 0; S.i++; S.grip = Math.min(1, S.grip + 0.22);
+        if (S.i === S.route.length - 1) { S.sends++; if (!S.falls) S.flashes++; say2(S.falls ? `SENT!  ${PROBLEMS[S.p][1]}` : `FLASHED!  ${PROBLEMS[S.p][1]}`, 1.8); sfx('ok');
+          if (S.p === PROBLEMS.length - 1) { S.done = true; mgLater(1.6, finish); } else mgLater(1.5, () => { S.p++; S.falls = 0; build(S.p); say2(`${PROBLEMS[S.p][0]}  ${PROBLEMS[S.p][1]}`, 1.8); }); } } }
+      else if (!S.fall && S.i < S.route.length - 1 && S.i > 0) S.grip -= PROBLEMS[S.p][3] / 100 * dt;
+      if (S.grip <= 0 && !S.fall) { S.fall = 0.001; S.falls++; say2(['OFF!', 'PUMPED', 'SEA SLIME FALL'][S.falls % 3]); sfx('bump'); }
+      if (S.fall) { S.fall += dt; if (S.fall > 1.1) { S.fall = 0; S.i = 0; S.grip = 1; if (S.falls >= 3 && S.p < PROBLEMS.length - 1) { say2('SKIP THAT ONE', 1.2); S.p++; S.falls = 0; build(S.p); } } }
+      S.cam = lerp(S.cam, Math.max(0, S.route[S.i].y - 4), dt * 4);
     },
     draw(c, W, H) {
-      const u = W / 10.5, sy = y => H - (y - S.cam) * u - 20;
+      const u = W / 10.5, sy = y => H - (y - S.cam) * u - 20, X = x => (x + 0.25) * u;
       const g = c.createLinearGradient(0, 0, 0, H); g.addColorStop(0, '#b65a35'); g.addColorStop(1, '#8e3f24'); c.fillStyle = g; c.fillRect(0, 0, W, H);
-      // sandstone texture: streaks and pockets (fixed per wall height)
-      for (let i = 0; i < 70; i++) { const y = ((i * 37) % (S.H + 6)), x = (i * 53) % 10; c.fillStyle = i % 3 ? '#a44e2c66' : '#d2875a44'; c.beginPath(); c.ellipse((x + 0.3) * u, sy(y), u * (0.6 + (i % 4) * 0.3), u * 0.18, (i % 5) * 0.3, 0, 7); c.fill(); }
-      c.fillStyle = '#5a7a3a'; c.fillRect(0, sy(0), W, H); c.fillStyle = '#2b5e8e'; c.fillRect(W * 0.1, sy(0) + 2, W * 0.8, 14);   // crash pad
-      const rs = new Set(reachable());
-      S.holds.forEach((h, i) => {
-        const x = (h.x + 0.25) * u, y = sy(h.y), r = h.t === 'jug' ? 11 : h.t === 'crimp' ? 7 : 12;
-        if (rs.has(i) && !S.anim) { c.strokeStyle = i === S.sel ? '#fff' : '#ffd23f'; c.lineWidth = i === S.sel ? 4 : 2; c.beginPath(); c.arc(x, y, r + 7, 0, 7); c.stroke(); }
-        c.fillStyle = h.top ? '#ffd23f' : h.start ? '#7bd389' : h.t === 'jug' ? '#3fb27f' : h.t === 'crimp' ? '#f4f1e8' : '#9c6bd6';
-        c.beginPath(); if (h.t === 'crimp') c.roundRect(x - r * 1.5, y - r * 0.5, r * 3, r, 3); else c.ellipse(x, y, r, r * (h.t === 'sloper' ? 0.7 : 0.85), 0, 0, 7); c.fill();
-        if (h.top) { c.fillStyle = '#fff'; c.font = '800 11px sans-serif'; c.fillText('TOP', x - 11, y - 16); }
-      });
-      // Phil, hanging off his hold
-      let px, py; const a = S.anim ? S.holds[S.anim.from] : S.holds[S.cur], b = S.anim ? S.holds[S.anim.to] : a, t = S.anim ? S.anim.t : 0;
-      px = (lerp(a.x, b.x, t) + 0.25) * u; py = sy(lerp(a.y, b.y, t)) + 52 + (S.fall ? S.fall * S.fall * 300 : 0);
-      drawPhil(c, px, py, 1.25, { a1: [-10, -52], a2: [10, -52], l1: [-14, 26], l2: [12, 22] });
-      mgHud(c, W, `ALBARRACÍN · ${PROBLEMS[S.p][0]} ${PROBLEMS[S.p][1]}`, `Tap a glowing hold to reach it · rest on green jugs (▼)  ·  ${Math.ceil(S.time)}s`);
-      bar(c, 10, 62, W * 0.45, 14, S.pump / 100, S.pump > 75 ? '#e63946' : '#ffd23f', 'PUMP'); c.fillStyle = '#fff'; c.font = '700 13px sans-serif'; c.fillText(`Sent ${S.sends}/3`, W - 80, 74);
-      c.font = '600 11px sans-serif'; c.fillStyle = '#fffc'; c.fillText('green = jug  ·  white = crimp  ·  purple = sloper', 10, H - 8);
+      for (let i = 0; i < 60; i++) { const y = (i * 37) % (S.H + 6), x = (i * 53) % 10; c.fillStyle = i % 3 ? '#a44e2c66' : '#d2875a44'; c.beginPath(); c.ellipse(X(x), sy(y), u * (0.6 + (i % 4) * 0.3), u * 0.18, (i % 5) * 0.3, 0, 7); c.fill(); }
+      c.fillStyle = '#5a7a3a'; c.fillRect(0, sy(0), W, H); c.fillStyle = '#2b5e8e'; c.fillRect(W * 0.1, sy(0) + 2, W * 0.8, 14);
+      const hold = (h, glow) => { const x = X(h.x), y = sy(h.y), r = h.t === 'crimp' ? 8 : 12; c.fillStyle = h.t === 'top' ? '#ffd23f' : glow ? '#7bd389' : '#6b3a22'; c.beginPath(); if (h.t === 'crimp') c.roundRect(x - 12, y - 4, 24, 8, 3); else c.ellipse(x, y, r, r * 0.8, 0, 0, 7); c.fill(); };
+      S.deco.forEach(h => hold(h, false));
+      S.route.forEach((h, k) => { if (k <= S.i) { c.globalAlpha = 0.5; hold(h, false); c.globalAlpha = 1; } });
+      const nx = S.route[S.i + 1];
+      if (nx && !S.fall) { const x = X(nx.x), y = sy(nx.y), pul = 1 + Math.sin(MG.t * 8) * 0.15; c.strokeStyle = '#fff'; c.lineWidth = 4; c.beginPath(); c.arc(x, y, 22 * pul, 0, 7); c.stroke(); hold(nx, true);
+        c.fillStyle = '#fff'; c.font = '900 26px sans-serif'; c.textAlign = 'center'; c.fillText(nx.dir < 0 ? '←' : nx.dir > 0 ? '→' : '↑', x, y - 30); c.textAlign = 'left'; }
+      if (S.route[S.i + 2] && !S.fall) { c.globalAlpha = 0.45; hold(S.route[S.i + 2], true); c.globalAlpha = 1; }
+      const a = S.route[S.i], b = S.anim ? S.route[S.i + 1] : a, t = S.anim ? Math.min(1, S.anim) : 0;
+      drawPhil(c, X(lerp(a.x, b.x, t)), sy(lerp(a.y, b.y, t)) + 52 + (S.fall ? S.fall * S.fall * 320 : 0), 1.25, { a1: [-10, -52], a2: [10, -52], l1: [-14, 26], l2: [12, 22] });
+      mgHud(c, W, `ALBARRACÍN · ${PROBLEMS[S.p][0]} ${PROBLEMS[S.p][1]}`, `Tap the glowing hold before your grip runs out  ·  ${Math.ceil(Math.max(0, S.time))}s`);
+      bar(c, 10, 62, W * 0.5, 16, S.grip, S.grip < 0.3 ? '#e63946' : '#7bd389', 'GRIP'); c.fillStyle = '#fff'; c.font = '700 13px sans-serif'; c.fillText(`Sent ${S.sends}/3`, W - 80, 75);
       banner(c, W, H, S.msg, S.msgT);
     }
   };
-  function finish() { const pay = S.sends * 150 + S.flashes * 100; mgEnd(S.sends === 3 ? 'ALBARRACÍN CRUSHED' : 'ALBARRACÍN', `Sent ${S.sends} of 3 boulders${S.flashes ? `, ${S.flashes} flashed` : ''}. Pip says the V6 was soft.`, pay); }
+  function finish() { if (!MG.on) return; const pay = S.sends * 150 + S.flashes * 100; mgEnd(S.sends === 3 ? 'ALBARRACÍN CRUSHED' : 'ALBARRACÍN', `Sent ${S.sends} of 3 boulders${S.flashes ? `, ${S.flashes} flashed` : ''}. Pip says the V6 was soft.`, pay); }
   return G2;
 }
 
@@ -2366,7 +2370,7 @@ function gameMontserrat() {
   function finish() { if (!MG.on) return; const top = S.h >= TOPM, pay = Math.round(S.best) * 3 + (top ? 300 : 0); mgEnd(top ? 'MONTSERRAT TOPPED' : 'MONTSERRAT', top ? 'Summit! Phil rang the monastery bell. Nobody asked him to.' : `Got ${Math.floor(S.best)}m up. The rock fingers win this time.`, pay); }
 }
 const DEST_GAMES = [
-  ['BOULDERING AT ALBARRACÍN', 'Three red sandstone boulders, getting harder. Tap the glowing holds to climb. Crimps and slopers pump you out fast; rest on green jugs.', gameBoulder],
+  ['BOULDERING AT ALBARRACÍN', 'Three red sandstone boulders, getting harder. The next hold glows green with an arrow: tap it (or the left, middle or right of the screen) before your grip runs out. Wrong way costs grip.', gameBoulder],
   ['SNORKELLING IN THE MED', 'Swim close to fish to spot them. 8 kinds to find, including an octopus hiding on the bottom. Come up for air, and watch out for jellyfish.', gameSea],
   ['CLIMB MONTSERRAT', 'Climb a 110 m rock finger to the monastery. Stay on the white pebbles to go fast, and dodge the rocks falling from above.', gameMontserrat]
 ];
@@ -2395,6 +2399,8 @@ places.snakeEnd = { x: SN.x1, z: snZ(SN.x1) };
     for (const sd of [-1, 1]) { const p = cyl(0.15, 0.15, 5, '#ff5fa2'); p.position.set(x, 2.5, snZ(x) + sd * 5.2); world.add(p); }
   }
 }
+{ const t = box(3, 5, 12.4, mat('#bdbdb8', { roughness: 0.9 }), 0.1); t.position.set(SN.x0 - 1.5, 2.5, snZ(SN.x0)); world.add(t);
+  for (let i = 0; i < 8; i++) { const st = box(1.2, 0.3, 2.2, '#9a9a95', 0.04); st.position.set(SN.x0 - 3.6 - i * 0.5, 4.7 - i * 0.62, snZ(SN.x0) + 7.4); world.add(st); } }
 // stars to grab along the run
 const starShape = (() => { const s = new THREE.Shape(); for (let i = 0; i < 10; i++) { const r = i % 2 ? 0.22 : 0.5, a = i / 10 * Math.PI * 2; i ? s.lineTo(Math.sin(a) * r, Math.cos(a) * r) : s.moveTo(0, r); } return s; })();
 const starGeo = new THREE.ExtrudeGeometry(starShape, { depth: 0.12, bevelEnabled: false }); starGeo.center();
@@ -2405,8 +2411,8 @@ const snakeStars = [];
   for (let u = 8; u < snU[snU.length - 1] - 6; u += 9.2, k++) {
     let x = SN.x0; while (snUat(x) < u && x < SN.x1) x += 0.5;
     const dz = snZ(x + 0.5) - snZ(x - 0.5), l = Math.hypot(1, dz), lat = k % 4 === 1 ? 3.6 : k % 4 === 3 ? -3.6 : 0;
-    const px = x - dz / l * lat, pz = snZ(x) + lat / l, high = snRoll(u) > 0.6 && k % 2 === 0;
-    const m = new THREE.Mesh(starGeo, starMat); m.position.set(px, snakeH(px, pz) + (high ? 2.1 : 1.0), pz); m.visible = false; scene.add(m);
+    const px = x - dz / l * lat, pz = snZ(x) + lat / l, high = lat === 0 && k % 4 === 2;
+    const m = new THREE.Mesh(starGeo, starMat); m.position.set(px, snakeH(px, pz) + (high ? 2.9 : 1.0), pz); m.visible = false; scene.add(m);
     snakeStars.push({ m, got: false });
   }
 }
@@ -2419,6 +2425,8 @@ function startSnake() {
   }, 500);
 }
 function snakeUpdate(dt) {
+  // keep you on the run: the lip turns you back in instead of throwing you over the wall
+  if (P.x > SN.x0 && P.x < SN.x1) { const zc = snZ(P.x), lat = P.z - zc, lim = SN.hw + 2.0; if (Math.abs(lat) > lim) { P.z = zc + Math.sign(lat) * lim; const fwd = Math.sin(P.h) >= 0 ? Math.PI / 2 : -Math.PI / 2; P.h = lerp(P.h, fwd, 0.5); P.y = Math.min(P.y, groundY(P.x, P.z) + 1.5); } }
   for (const s of snakeStars) {
     if (!s.m.visible) continue; s.m.rotation.y += dt * 3;
     if (!s.got && Math.hypot(s.m.position.x - P.x, s.m.position.z - P.z) < 1.5 && Math.abs(s.m.position.y - (P.y + 0.9)) < 1.2) { s.got = true; s.m.visible = false; G.stars++; tone(1100 + G.stars * 20, 0.07, 'triangle', 0.06); say(`★ ${G.stars}/${snakeStars.length}`, 0.6); }
@@ -2426,7 +2434,7 @@ function snakeUpdate(dt) {
   if (P.x >= SN.x1 - 1) {
     snakeStars.forEach(s => s.m.visible = false); const n = G.stars, need = Math.ceil(snakeStars.length * 0.4);
     setRide('foot');
-    if (n < need) { failMission('NOT ENOUGH STARS', `Got ${n} of ${snakeStars.length}. Kai wants at least ${need}. Pump the rollers and jump for the high ones.`); return; }
+    if (n < need) { failMission('NOT ENOUGH STARS', `Got ${n} of ${snakeStars.length}. Kai wants at least ${need}. Swing up the banks for the side stars and jump (J) for the high ones.`); return; }
     G.endLine = `${n}/${snakeStars.length} stars${n === snakeStars.length ? ' — ALL OF THEM' : ''}, ${G.airs || 0} airs`; G.bonusX = n * 25 + (n === snakeStars.length ? 300 : 0); stepDone('SNAKE RUN DONE');
   }
 }
