@@ -1544,19 +1544,26 @@ function townUpdate(dt) {
   cop.cool = Math.max(0, (cop.cool || 0) - dt);
   if (G.heat > 0 && (!cop.on || cd > 60)) { G.heatT += dt; if (G.heatT > 8) { G.heatT = 0; G.heat--; } }
   if (G.heat >= 2 && !cop.on && !cop.cool && !onMountain(tx, tz) && !onBikeHill(tx, tz)) {
-    cop.on = true; cop.obj.visible = true; const a = rand(0, 6); cop.x = clamp(tx + Math.cos(a) * 90, -180, 180); cop.z = clamp(tz + Math.sin(a) * 90, -180, 180); cop.h = Math.atan2(tx - cop.x, tz - cop.z); cop.speed = 0;
-    say('POLICE!');
+    // spawn on a road about 90 m away, never clamped up against you at the edge of town
+    let best = null; for (let k = 0; k < 24; k++) { const a = rand(0, 6.283), x = clamp(tx + Math.cos(a) * 90, -175, 175), z = clamp(tz + Math.sin(a) * 90, -175, 175); const rx = ROADS.reduce((b, r) => Math.abs(r - x) < Math.abs(b - x) ? r : b), rz = ROADS.reduce((b, r) => Math.abs(r - z) < Math.abs(b - z) ? r : b), px2 = Math.abs(rx - x) < Math.abs(rz - z) ? rx : x, pz2 = Math.abs(rx - x) < Math.abs(rz - z) ? z : rz; if (Math.hypot(px2 - tx, pz2 - tz) > 70) { best = [px2, pz2]; break; } }
+    if (best) { cop.on = true; cop.obj.visible = true; cop.x = best[0]; cop.z = best[1]; cop.h = Math.atan2(tx - cop.x, tz - cop.z); cop.speed = 0; cop.grace = 3; cop.sirenT = 0; }
+    if (cop.on) say('POLICE!', 1.5);
   }
   if (cop.on) {
     const want = Math.atan2(tx - cop.x, tz - cop.z); let dh = want - cop.h; dh = Math.atan2(Math.sin(dh), Math.cos(dh));
     cop.h += clamp(dh, -2.2 * dt, 2.2 * dt);
     cop.speed = lerp(cop.speed, P.mode === 'van' ? 29 + G.heat * 1.5 + G.level : Math.min(18, 6 + cd * 0.4), dt * 1.5);
-    cop.x += Math.sin(cop.h) * cop.speed * dt; cop.z += Math.cos(cop.h) * cop.speed * dt;
+    const cx0 = cop.x, cz0 = cop.z; cop.x += Math.sin(cop.h) * cop.speed * dt; cop.z += Math.cos(cop.h) * cop.speed * dt;
     collide(cop, 1.6, () => { cop.speed *= 0.6; cop.h += 0.6; }, true);
+    if (skateH(cop.x, cop.z) !== null || (snakeIn(cop.x, cop.z) && snakeH(cop.x, cop.z) > 0.4)) { cop.x = cx0; cop.z = cz0; cop.speed *= 0.5; }   // cop cars can't drive onto the skate park or the snake run
+    cop.grace = Math.max(0, (cop.grace || 0) - dt);
+    // siren when they're close
+    cop.sirenT = (cop.sirenT || 0) - dt; if (cd < 90 && cop.sirenT <= 0) { cop.sirenT = 0.55; cop.hi = !cop.hi; tone(cop.hi ? 960 : 720, 0.5, 'sine', 0.035 * (1 - cd / 90) + 0.01); }
     cop.obj.position.set(cop.x, 0, cop.z); cop.obj.rotation.y = cop.h;
     const fl = Math.floor(performance.now() / 180) % 2; cop.obj.userData.lights[0].material.emissiveIntensity = fl ? 3 : 0.2; cop.obj.userData.lights[1].material.emissiveIntensity = fl ? 0.2 : 3;
     const d = Math.hypot(tx - cop.x, tz - cop.z);
-    if (d < (P.mode === 'van' ? 3.6 : 3) && !G.paused) busted();
+    const py = P.mode === 'van' ? car.y || 0 : P.y;
+    if (d < (P.mode === 'van' ? 4.8 : 3.4) && py < 1.5 && !cop.grace && !G.paused) busted();   // they have to actually reach you at street level
     else if (G.heat < 1) { cop.on = false; cop.obj.visible = false; say('LOST THEM'); }
     else if (onMountain(tx, tz) || onBikeHill(tx, tz)) { if (d > 40) { cop.on = false; cop.obj.visible = false; G.heat = 0; say('LOST THEM UP THE HILL'); } }
   }
